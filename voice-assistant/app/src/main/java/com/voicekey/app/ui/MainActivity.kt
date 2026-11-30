@@ -130,6 +130,10 @@ class MainActivity : ComponentActivity() {
 
     // ---- 狀態檢查 ----
 
+    /** 裝在手機上的版本（畫面標題旁邊顯示，回報問題時方便對）。 */
+    private fun appVersion(): String =
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
+
     private fun granted(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     private fun isAssistant(): Boolean {
@@ -166,7 +170,11 @@ class MainActivity : ComponentActivity() {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("語音快捷", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("語音快捷", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(10.dp))
+                Text("v" + appVersion(), fontSize = 15.sp, color = Color(0xFF57606A), modifier = Modifier.padding(bottom = 4.dp))
+            }
             Button(
                 onClick = { startActivity(Intent(this@MainActivity, AssistActivity::class.java)) },
                 modifier = Modifier.fillMaxWidth().height(56.dp),
