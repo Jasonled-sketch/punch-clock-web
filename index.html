@@ -279,7 +279,7 @@
 <!-- ══ APP ══ -->
 <div id="app" class="hidden">
   <div id="topbar">
-    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.24</span></div>
+    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.25</span></div>
     <div style="display:flex;align-items:center;gap:10px">
       <span id="tb-user" style="font-size:13px;opacity:.9"></span>
       <button class="btn-logout" onclick="logout()">登出</button>
@@ -3608,6 +3608,16 @@ function showApproveModal(req) {
   `);
 }
 
+// 補登單只補一邊時，找當天缺那一邊、而且時間前後合理的打卡列（找不到回 undefined＝照舊新增）
+function pickOpenRec(recs, F, req) {
+  const st = stripSec(req.start_time), et = stripSec(req.end_time);
+  if (et && !st) return recs.filter(r => r[F.start_time] && !r[F.end_time] && stripSec(r[F.start_time]) < et)
+    .sort((a, b) => stripSec(b[F.start_time]).localeCompare(stripSec(a[F.start_time])))[0];
+  if (st && !et) return recs.filter(r => !r[F.start_time] && r[F.end_time] && stripSec(r[F.end_time]) > st)
+    .sort((a, b) => stripSec(a[F.end_time]).localeCompare(stripSec(b[F.end_time])))[0];
+  return undefined;
+}
+
 async function doApprove() {
   const req = _MD.req;
   try {
@@ -3628,23 +3638,42 @@ async function doApprove() {
     }
     if (!WORKERS.length) WORKERS = await getAllWorkers();
     const worker = WORKERS.find(w => w.email === req.email);
-    let hours = 0, subtotal = 0;
-    if (worker) {
-      const start = parseDatetime(`${req.date} ${req.start_time}`);
-      const end = parseDatetime(`${req.date} ${req.end_time}`);
-      const grossMin = (end - start) / 60000;
-      // 承攬 0.25h 單位＋費率依內外勤（補登單的工作內容含「外」＝外勤）；工讀補班日算平日時薪
-      hours = calcPayHours(grossMin / 60, worker);
-      subtotal = Math.round(hours * calcRate(req.date, worker, await getMakeupSet(), req.work_content));
-    }
     const F = CONFIG.FID.R;
-    await ragicPost(CONFIG.SHEETS.RECORDS, {
-      [F.email]: req.email, [F.name]: req.name,
-      [F.date]: req.date, [F.start_time]: req.start_time, [F.end_time]: req.end_time,
-      [F.location]: req.location, [F.work_content]: req.work_content,
-      [F.hours]: String(hours), [F.subtotal]: String(subtotal),
-      [F.breaks_minutes]: '0', [F.paused_at]: '', [F.rec_status]: ''
-    });
+    // v11.25 只補一邊（補上班或補下班）→ 併進當天那筆缺的打卡，不再另開一列（與 LINE 核准同規則）。
+    // 🩸莊鈺萱 2026/11/20：網頁核准補下班 12:30 另開一列，07:27 那列一直沒下班 →「異常修復」一直跳。時段重報單照舊一律新增。
+    let open = null;
+    if (!!req.start_time !== !!req.end_time && String(req.reason || '').indexOf('[重報]') < 0) {
+      bustCache();
+      const dayRecs = (await ragicGet(CONFIG.SHEETS.RECORDS, { where:`${F.email},eq,${req.email}` }))
+        .filter(r => r[F.date] === req.date && r[F.rec_status] !== 'cancelled' && r[F.rec_status] !== 'deleted');
+      open = pickOpenRec(dayRecs, F, req) || null;
+    }
+    const sT = open ? (stripSec(open[F.start_time]) || req.start_time) : req.start_time;
+    const eT = open ? (stripSec(open[F.end_time]) || req.end_time) : req.end_time;
+    const wc = (open && open[F.work_content]) || req.work_content;
+    let hours = 0, subtotal = 0;
+    if (worker && sT && eT) {
+      const start = parseDatetime(`${req.date} ${sT}`);
+      const end = parseDatetime(`${req.date} ${eT}`);
+      const grossMin = (end - start) / 60000;
+      // 承攬 0.25h 單位＋費率依內外勤（補登單的工作內容含「外」＝外勤）；工讀補班日算平日時薪；正職月薪制固定 0
+      hours = calcPayHours(grossMin / 60, worker);
+      subtotal = Math.round(hours * calcRate(req.date, worker, await getMakeupSet(), wc)) || 0;
+    }
+    if (open) {
+      const upd = { [F.hours]: String(hours), [F.subtotal]: String(subtotal), [F.rec_status]: 'done' };
+      if (req.start_time) upd[F.start_time] = req.start_time;
+      if (req.end_time) upd[F.end_time] = req.end_time;
+      await ragicUpdate(CONFIG.SHEETS.RECORDS, open._ragicId, upd);
+    } else {
+      await ragicPost(CONFIG.SHEETS.RECORDS, {
+        [F.email]: req.email, [F.name]: req.name,
+        [F.date]: req.date, [F.start_time]: req.start_time, [F.end_time]: req.end_time,
+        [F.location]: req.location, [F.work_content]: req.work_content,
+        [F.hours]: String(hours), [F.subtotal]: String(subtotal),
+        [F.breaks_minutes]: '0', [F.paused_at]: '', [F.rec_status]: ''
+      });
+    }
     const FQ = CONFIG.FID.Q;
     await ragicUpdate(CONFIG.SHEETS.REQUESTS, req.ragicId, {
       [FQ.status]: 'approved', [FQ.reviewed_by]: ME.email, [FQ.reviewed_at]: fmtDateTime(new Date())
