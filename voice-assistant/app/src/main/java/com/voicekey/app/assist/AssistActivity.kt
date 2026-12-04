@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.voicekey.app.actions.ActionRunner
+import com.voicekey.app.actions.CalVoice
+import com.voicekey.app.core.CalCode
 import com.voicekey.app.ai.ClaudeAsk
 import com.voicekey.app.core.ActionType
 import com.voicekey.app.core.Ask
@@ -111,6 +113,9 @@ class AssistActivity : ComponentActivity() {
 
     /** 問答的回答：有內容時畫面改成可以捲動的長文字。 */
     private var answer by mutableStateOf("")
+
+    /** 剛用語音記進行事曆的那筆（連線碼＋行程 id）：畫面上會多一顆「取消這筆」。 */
+    private var calUndo by mutableStateOf<Pair<CalCode.Link, String>?>(null)
 
     private lateinit var speaker: Speaker
 
@@ -193,6 +198,7 @@ class AssistActivity : ComponentActivity() {
         canRetry = false
         heardText = ""
         answer = ""
+        calUndo = null
         choice = null
         val woke = WakeService.takeWoke() || debugWoke()
         val shot = VkSession.takeFreshShot()
@@ -258,7 +264,10 @@ class AssistActivity : ComponentActivity() {
             is Parsed.Keep -> parsed.detail
             else -> null
         }
-        if (toCal != null) {
+        // 設定頁貼了行事曆連線碼：說的內容直接記進行事曆（AI 整理、直接存）；只有「把這個畫面交給行事曆讀」才走原本的分享
+        val calLink = Store.calLink(this)
+        val direct = parsed is Parsed.Schedule && calLink != null && (parsed.detail.length >= 4 || shot == null)
+        if (toCal != null && !direct) {
             ActionRunner.calendarProblem(this, toCal, shot)?.let { problem ->
                 Store.log(this, "$what：$problem")
                 giveUp(problem)
@@ -279,6 +288,11 @@ class AssistActivity : ComponentActivity() {
                 Store.learn(this, Matcher.phraseKey(result.heard), target)
                 Store.log(this, "記住這個說法 → $what")
             }
+        }
+
+        if (direct && parsed is Parsed.Schedule && calLink != null) {
+            addToCalendar(calLink, parsed, secret)
+            return
         }
 
         if (ActionRunner.needsUnlock(parsed) && isLocked()) {
@@ -378,6 +392,9 @@ class AssistActivity : ComponentActivity() {
                 Thread { Store.log(this, "測試：檢查金鑰 → " + ClaudeAsk.check("not-a-real-key", Store.aiModel(this))) }.start()
             }
         }
+        // 測試版：行事曆改連假的伺服器
+        val calBase = java.io.File(filesDir, "debug_cal_base.txt")
+        if (calBase.exists()) CalVoice.testBase = calBase.readText().trim()
         // 測試版：長按側鍵叫出來時沒辦法帶參數，改讀這個檔（用完就刪）
         val script = java.io.File(filesDir, "debug_text.txt")
         val fromFile = if (script.exists()) script.readText().trim().also { script.delete() } else ""
@@ -528,6 +545,72 @@ class AssistActivity : ComponentActivity() {
         finish()
     }
 
+    /**
+     * 說一句話直接記進公司行事曆：伺服器用 AI 整理標題、日期時間、地點、標籤，判斷放公司還是個人本，直接存好。
+     * 存好後唸一句確認、畫面列出內容；接著聽幾秒，說「取消」（或按按鈕）就撤回。
+     */
+    private suspend fun addToCalendar(link: CalCode.Link, p: Parsed.Schedule, secret: String) {
+        var text = p.detail
+        if (text.length < 4) {
+            val ask = "要記什麼？請說日期、時間和要做的事"
+            show(Mode.WORKING, ask)
+            say(ask)
+            show(Mode.LISTENING, "請說要記的事")
+            heardText = ""
+            text = listen(emptyList(), showHeard = true).firstOrNull().orEmpty().trim()
+            if (text.length < 2) {
+                giveUp("沒聽到要記的內容，先不記了")
+                return
+            }
+        }
+        // 萬一句子裡帶到密碼，先拿掉再送出去
+        if (secret.isNotBlank()) text = text.replace(secret, "")
+        Store.log(this, "記到行事曆：$text" + if (p.calendar.isNotEmpty()) "（指定${p.calendar}）" else "")
+        show(Mode.WORKING, "記到行事曆…")
+        val r = withContext(Dispatchers.IO) { CalVoice.add(link, text, p.calendar) }
+        if (!r.ok) {
+            Store.log(this, "記行事曆失敗：${r.error}")
+            giveUp(r.error)
+            return
+        }
+        Store.log(this, "已記到行事曆：${r.card.lines().take(3).joinToString("／")}")
+        answer = r.card
+        calUndo = if (r.id.isNotEmpty()) link to r.id else null
+        show(Mode.OK, "")
+        canRetry = true
+        val silent = speaker.muted()
+        speaker.say(r.say, maxMs = 30_000)
+        if (calUndo != null) {
+            // 唸完接著聽一下：說「取消」就撤回（不出聲，畫面上的綠點表示在聽）
+            mode = Mode.LISTENING
+            val h = listen(listOf("取消"), showHeard = false, timeoutMs = 5_000)
+            if (CalCode.wantsUndo(h)) {
+                undoCalendar()
+                return
+            }
+            mode = Mode.OK
+        }
+        delay(if (silent) 45_000 else 15_000)
+        finish()
+    }
+
+    private suspend fun undoCalendar() {
+        val (link, id) = calUndo ?: return
+        calUndo = null
+        answer = ""
+        show(Mode.WORKING, "取消中…")
+        val r = withContext(Dispatchers.IO) { CalVoice.undo(link, id) }
+        Store.log(this, "取消語音記的行程：${r.message}")
+        if (r.ok) {
+            show(Mode.OK, r.message)
+            say(r.message)
+            delay(1500)
+            finish()
+        } else {
+            giveUp(r.message)
+        }
+    }
+
     /** 沒聽到內容時，分辨是真的沒聲音，還是辨識引擎本身有狀況。 */
     private fun silenceReason(): String = if (cloudError.isNotEmpty()) cloudError else when (listenError) {
         SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_SERVER_DISCONNECTED ->
@@ -559,7 +642,7 @@ class AssistActivity : ComponentActivity() {
         (config.commands.flatMap { it.triggers + it.name } +
             config.contacts.flatMap { it.aliases + it.name } +
             config.places.flatMap { it.aliases + it.name } +
-            listOf("用賴打給", "打給", "打電話給", "打開", "導航到", "導航回", "登記行程", "行事曆", "個人", "公司", "存到知識庫", "知識庫"))
+            listOf("用賴打給", "打給", "打電話給", "打開", "導航到", "導航回", "登記行程", "記行程", "行事曆", "個人", "公司", "存到知識庫", "知識庫"))
             .filter { it.isNotBlank() }.distinct().take(100)
 
     // ---- 解鎖 ----
@@ -805,6 +888,23 @@ class AssistActivity : ComponentActivity() {
                                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        if (calUndo != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "記錯了？說「取消」或按下面的按鈕", color = Color(0xFF9AA4B2), fontSize = 14.sp,
+                                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    speaker.stop()
+                                    flow?.cancel()
+                                    stopListening()
+                                    flow = lifecycleScope.launch { undoCalendar() }
+                                },
+                                modifier = Modifier.fillMaxWidth().height(52.dp),
+                            ) { Text("取消這筆", fontSize = 18.sp) }
+                        }
                         if (heardText.isNotBlank()) {
                             Spacer(Modifier.height(10.dp))
                             Text(
@@ -831,7 +931,7 @@ class AssistActivity : ComponentActivity() {
                                 startActivity(Intent(this@AssistActivity, MainActivity::class.java))
                                 finish()
                             }) { Text("設定") }
-                            if (canRetry) TextButton(onClick = { speaker.stop(); start() }) { Text(if (answer.isNotBlank()) "再問一題" else "再說一次") }
+                            if (canRetry) TextButton(onClick = { speaker.stop(); start() }) { Text(if (answer.isNotBlank() && calUndo == null) "再問一題" else "再說一次") }
                             TextButton(onClick = { finish() }) { Text("關閉") }
                         }
                     }

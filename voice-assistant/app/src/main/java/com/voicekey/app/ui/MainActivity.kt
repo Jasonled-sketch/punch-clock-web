@@ -235,6 +235,8 @@ class MainActivity : ComponentActivity() {
                 Hint("沒存的地方也能說，例如「導航到高雄車站」。說「騎車導航」「走路導航」會換成機車／步行路線。")
             }
 
+            Section("記行程：說一句話直接寫進行事曆") { CalLinkSettings() }
+
             Section("登記行程、知識庫（公司行事曆）") {
                 val cal = remember(refresh) { Store.calendarTarget(this@MainActivity, "image/jpeg") }
                 Text(
@@ -244,7 +246,7 @@ class MainActivity : ComponentActivity() {
                 if (cal == null) Hint("請用 Chrome 打開公司行事曆，右上角選單 →「安裝應用程式／加到主畫面」，裝好再回來。")
                 Hint("在 LINE 對話或任何畫面上長按側鍵，說「幫我登記行程」，就會把那個畫面交給行事曆讀、把表單填好，你看過再按儲存。")
                 Hint("說「幫我登記行程，個人」或「…，公司」，表單會先選好那一本。")
-                Hint("也可以直接說內容：「登記行程，明天下午三點去永康估價」。")
+                Hint("也可以直接說內容：「登記行程，明天下午三點去永康估價」（上面貼了連線碼的話會直接存好，不用再按儲存）。")
                 Hint("看到想留下來的畫面：長按側鍵說「存到知識庫」，AI 會整理好放進行事曆「我的工作 → 知識庫」。")
                 Hint("拿不到畫面時：到手機設定 → 應用程式 → 選擇預設應用程式 → 數位助理應用程式，把「分析螢幕上的內容／使用螢幕截圖」打開。")
             }
@@ -592,6 +594,45 @@ class MainActivity : ComponentActivity() {
         Text("已經記住 $learnedCount 種你的說法")
         Hint("它不確定時會反問「你是要…對嗎？」，你答「對」之後就會記住，下次同一句話直接做。")
         if (learnedCount > 0) OutlinedButton(onClick = { Store.clearLearned(this@MainActivity); learnedCount = 0; toast("已清除") }) { Text("清除記住的說法") }
+    }
+
+    @Composable
+    private fun CalLinkSettings() {
+        val scope = rememberCoroutineScope()
+        var saved by remember { mutableStateOf(Store.calLink(this)) }
+        var input by remember { mutableStateOf("") }
+        var checking by remember { mutableStateOf(false) }
+
+        Text(
+            saved?.let { "✅ 已連上行事曆：${com.voicekey.app.core.CalCode.describe(it)}" } ?: "⬜ 還沒連：說「記行程…」會打開行事曆讓你自己按儲存",
+            color = if (saved == null) Color(0xFFCF222E) else Color(0xFF1A7F37),
+        )
+        Hint("連上之後說「記行程，明天下午兩點去橋頭鳳橋宮估價」，AI 會整理好標題、時間、地點、標籤，自己判斷放公司還是個人行事曆，直接存好並唸給你聽。")
+        Hint("要指定哪一本就說「記到個人行程…」或「記到公司行程…」。記錯了：聽完確認後說「取消」，或按畫面上的「取消這筆」（15 分鐘內）。")
+        Hint("連線碼在公司行事曆：右上角頭像 →「🎙️ 語音快捷」→ 產生連線碼 → 複製，再回來貼上。")
+        OutlinedTextField(
+            value = input, onValueChange = { input = it },
+            label = { Text("貼上連線碼（vk_ 開頭）") },
+            singleLine = true, modifier = Modifier.fillMaxWidth(),
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !checking, onClick = {
+                val code = input.trim()
+                val link = com.voicekey.app.core.CalCode.parse(code)
+                if (link == null) { toast("連線碼不完整，請在行事曆按「複製連線碼」再整串貼上"); return@OutlinedButton }
+                checking = true
+                scope.launch {
+                    val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.voicekey.app.actions.CalVoice.ping(link) }
+                    checking = false
+                    if (r.ok) { Store.setCalLink(this@MainActivity, code); saved = link; input = "" }
+                    toast(r.message)
+                }
+            }) { Text(if (checking) "檢查中…" else "檢查並儲存") }
+            if (saved != null) OutlinedButton(onClick = { Store.setCalLink(this@MainActivity, ""); saved = null; toast("已移除連線碼") }) { Text("移除") }
+        }
+        Hint("連線碼只存在這支手機，不會隨「匯出設定」帶出去；等於行事曆的鑰匙，不要傳給別人。說的那句話會送到公司行事曆主機，由它交給 AI 整理；密碼不會送。")
     }
 
     @Composable

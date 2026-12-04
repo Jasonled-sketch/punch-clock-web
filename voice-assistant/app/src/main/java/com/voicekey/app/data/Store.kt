@@ -47,6 +47,7 @@ object Store {
     private const val KEY_QUIET_START = "quiet_start"
     private const val KEY_QUIET_END = "quiet_end"
     private const val KEY_MUTE_RESPECT = "mute_respect"
+    private const val KEY_CAL_LINK = "cal_link"
     private const val LEARNED_MAX = 200
     private const val KEY_FAILS = "secret_fails"
     private const val KEY_LOCK_UNTIL = "secret_lock_until"
@@ -282,6 +283,11 @@ object Store {
     const val AI_MODEL_DEFAULT = "claude-opus-5-5"
     fun claudeKey(ctx: Context): String = prefs(ctx).getString(KEY_CLAUDE, "").orEmpty()
     fun setClaudeKey(ctx: Context, key: String) { prefs(ctx).edit().putString(KEY_CLAUDE, key.trim()).apply() }
+
+    /** 公司行事曆的語音快捷連線碼（vk_…@主機）：只存在這支手機，不隨匯出設定帶出去。 */
+    fun calLink(ctx: Context): com.voicekey.app.core.CalCode.Link? =
+        com.voicekey.app.core.CalCode.parse(prefs(ctx).getString(KEY_CAL_LINK, "").orEmpty())
+    fun setCalLink(ctx: Context, code: String) { prefs(ctx).edit().putString(KEY_CAL_LINK, code.replace(Regex("\\s+"), "")).apply() }
     fun aiModel(ctx: Context): String = prefs(ctx).getString(KEY_AI_MODEL, AI_MODEL_DEFAULT) ?: AI_MODEL_DEFAULT
     fun setAiModel(ctx: Context, model: String) { prefs(ctx).edit().putString(KEY_AI_MODEL, model).apply() }
 
