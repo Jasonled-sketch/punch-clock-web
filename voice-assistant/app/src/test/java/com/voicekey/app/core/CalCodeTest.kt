@@ -51,4 +51,19 @@ class CalCodeTest {
         assertEquals("", b.calendar)
         assertEquals("明天下午兩點去橋頭鳳橋宮估價", b.detail)
     }
+
+    @Test fun keyTheScreenIntoTheCalendar() {
+        // Jason 12/05：「看這畫面幫我 KEY 行事曆」＝讀畫面、直接存
+        for (h in listOf("看這畫面幫我KEY行事曆", "看這個畫面幫我key行事曆", "看這畫面 幫我 Key 行事曆", "幫我把這個畫面K到行事曆", "看這畫面幫我記行事曆")) {
+            val a = Schedule.parse(h)
+            assertTrue(h, a != null)
+            assertEquals(h, "", a!!.detail)
+        }
+        assertEquals("公司", Schedule.parse("看這畫面幫我key到公司行事曆")!!.calendar)
+        assertEquals("個人", Schedule.parse("看這個畫面 key 到我的行事曆")!!.calendar)
+        // 有說內容的照舊是口述
+        assertEquals("明天下午兩點看牙醫", Schedule.parse("幫我key行事曆明天下午兩點看牙醫")!!.detail)
+        // 打開行事曆是開 App，不是登記
+        assertNull(Schedule.parse("打開行事曆"))
+    }
 }

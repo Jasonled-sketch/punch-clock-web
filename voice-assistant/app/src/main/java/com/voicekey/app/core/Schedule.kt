@@ -28,9 +28,16 @@ object Schedule {
         listOf(setOf("xin"), setOf("si"), setOf("li")),
         listOf(setOf("xin"), setOf("cen", "zen")),
     )
-    private val VERBS = listOf("登記", "登錄", "記錄", "記", "排", "加", "新增", "建立", "安排", "寫", "存")
-    private val LEAD = listOf("幫我", "請", "麻煩", "把這個", "把這則", "把畫面上的", "把畫面", "把", "這個", "這則", "畫面上的")
+    // Jason 12/05 的說法「看這畫面幫我 KEY 行事曆」：key（語音會寫成 KEY／Key／K）也算
+    private val VERBS = listOf("登記", "登錄", "記錄", "記", "排", "加", "新增", "建立", "安排", "寫", "存", "key", "k", "輸入", "填")
+    private val LEAD = listOf(
+        "看一下這個畫面", "看這個畫面", "看這畫面", "看畫面", "照這個畫面", "照這畫面", "依照這個畫面", "根據這個畫面",
+        "幫我", "請", "麻煩", "把這個", "把這則", "把畫面上的", "把畫面", "把", "這個", "這則", "畫面上的",
+    )
+    // 拿掉這些字之後剩不到 4 個字＝要讀畫面，不是口述內容
+    private val SCREEN = listOf("這個畫面", "這畫面", "畫面上的", "畫面上", "畫面", "螢幕", "截圖", "這張", "這則", "這個", "看一下", "看")
     private val BEFORE_TAIL = listOf(
+        "key到", "key進", "key在", "key", "k到", "k進", "k", "輸入到", "輸入進", "輸入", "填到", "填進", "填",
         "登記到", "登記進", "登記在", "登記", "登錄到", "登錄", "記錄到", "記錄", "記到", "記在", "記進",
         "排進", "排到", "排", "加到", "加進", "加入", "加", "新增到", "新增", "建立", "安排到", "安排",
         "寫到", "寫進", "存到", "存進", "記", "到", "進", "在", "的", "一個", "一筆",
@@ -40,7 +47,7 @@ object Schedule {
     private val PERSONAL = listOf("個人", "私人", "我的")
 
     fun parse(text: String): Ask? {
-        val t = Sound.clean(text)
+        val t = Sound.clean(text).lowercase()
         val hit = Sound.find(t, KEYS) ?: return null
         var before = t.substring(0, hit.first)
         var after = t.substring(hit.first + hit.second)
@@ -60,7 +67,9 @@ object Schedule {
             for (p in BEFORE_TAIL) if (before.endsWith(p)) { before = before.dropLast(p.length); changed = true }
             for (p in AFTER_HEAD) if (after.startsWith(p)) { after = after.substring(p.length); changed = true }
         }
-        return Ask(before + after, calendar)
+        val detail = before + after
+        val rest = SCREEN.fold(detail) { acc, w -> acc.replace(w, "") }
+        return Ask(if (rest.length < 4) "" else detail, calendar)
     }
 }
 

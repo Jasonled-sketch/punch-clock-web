@@ -107,6 +107,7 @@ class AssistActivity : ComponentActivity() {
         private var appsMemo: List<com.voicekey.app.core.AppEntry>? = null
         @Volatile
         private var appsMemoAt = 0L
+        private val APPS_LOCK = Any()
         private val YES_NO_BIAS = listOf("好", "好的", "確定", "對", "可以", "沒問題", "取消", "不要", "不用")
     }
 
@@ -266,9 +267,14 @@ class AssistActivity : ComponentActivity() {
         val cut = heard.map { Confirm.strip(it, word) }
         val saidWord = cut.any { it.second }
         val forMatch = cut.map { it.first }.filter { it.isNotBlank() }.ifEmpty { heard }
-        val apps = appsCached()
-        val result = withContext(Dispatchers.Default) { Matcher.match(forMatch, config, apps, learned) }
-        Store.log(this, "⏱ 比對 ${System.currentTimeMillis() - heardAt}ms" + if (saidWord) "（有說確認詞「$word」）" else "")
+        var appsMs = 0L
+        val result = withContext(Dispatchers.Default) {
+            val t = System.currentTimeMillis()
+            val apps = appsCached()
+            appsMs = System.currentTimeMillis() - t
+            Matcher.match(forMatch, config, apps, learned)
+        }
+        Store.log(this, "⏱ 比對 ${System.currentTimeMillis() - heardAt}ms（App 清單 ${appsMs}ms）" + if (saidWord) "（有說確認詞「$word」）" else "")
         val parsed = result.parsed
         // 不是指令而是在問問題（或擺明說「幫我查…」）：交給問答
         val question = heard.first()
@@ -309,7 +315,8 @@ class AssistActivity : ComponentActivity() {
         }
         // 設定頁貼了行事曆連線碼：說的內容直接記進行事曆（AI 整理、直接存）；只有「把這個畫面交給行事曆讀」才走原本的分享
         val calLink = Store.calLink(this)
-        val direct = parsed is Parsed.Schedule && calLink != null && (parsed.detail.length >= 4 || shot == null)
+        // 「看這畫面幫我 KEY 行事曆」＝把畫面傳去讀、直接存；有說內容＝照說的存
+        val direct = parsed is Parsed.Schedule && calLink != null
         if (toCal != null && !direct) {
             ActionRunner.calendarProblem(this, toCal, shot)?.let { problem ->
                 Store.log(this, "$what：$problem")
@@ -334,7 +341,7 @@ class AssistActivity : ComponentActivity() {
         }
 
         if (direct && parsed is Parsed.Schedule && calLink != null) {
-            addToCalendar(calLink, parsed, secret)
+            addToCalendar(calLink, parsed, secret, shot)
             return
         }
 
@@ -601,8 +608,15 @@ class AssistActivity : ComponentActivity() {
      * 說一句話直接記進公司行事曆：伺服器用 AI 整理標題、日期時間、地點、標籤，判斷放公司還是個人本，直接存好。
      * 存好後唸一句確認、畫面列出內容；接著聽幾秒，說「取消」（或按按鈕）就撤回。
      */
-    private suspend fun addToCalendar(link: CalCode.Link, p: Parsed.Schedule, secret: String) {
+    private suspend fun addToCalendar(link: CalCode.Link, p: Parsed.Schedule, secret: String, shot: android.graphics.Bitmap? = null) {
         var text = p.detail
+        if (text.length < 4 && shot != null) {
+            Store.log(this, "看畫面記到行事曆" + if (p.calendar.isNotEmpty()) "（指定${p.calendar}）" else "")
+            show(Mode.WORKING, "讀畫面、記到行事曆…")
+            val r = withContext(Dispatchers.IO) { CalVoice.addShot(link, shot, p.calendar, "") }
+            calDone(link, r)
+            return
+        }
         if (text.length < 4) {
             val ask = "要記什麼？請說日期、時間和要做的事"
             show(Mode.WORKING, ask)
@@ -620,6 +634,11 @@ class AssistActivity : ComponentActivity() {
         Store.log(this, "記到行事曆：$text" + if (p.calendar.isNotEmpty()) "（指定${p.calendar}）" else "")
         show(Mode.WORKING, "記到行事曆…")
         val r = withContext(Dispatchers.IO) { CalVoice.add(link, text, p.calendar) }
+        calDone(link, r)
+    }
+
+    /** 存好之後：唸確認、列出內容，接著聽幾秒「取消」。 */
+    private suspend fun calDone(link: CalCode.Link, r: CalVoice.Added) {
         if (!r.ok) {
             Store.log(this, "記行事曆失敗：${r.error}")
             giveUp(r.error)
@@ -763,7 +782,7 @@ class AssistActivity : ComponentActivity() {
                 val clip = clipJob.await()
                 google?.cancel()
                 stopListening()
-                if (g.isNotEmpty() && sureEnough(g, config, learned)) return@coroutineScope g
+                if (g.isNotEmpty() && withContext(Dispatchers.Default) { sureEnough(g, config, learned) }) return@coroutineScope g
                 if (!clip.spoke || clip.pcm.size < Recorder.RATE) return@coroutineScope g   // 沒錄到人聲：內建有聽到就用它的
                 show(Mode.WORKING, "聽清楚一點…")
                 val r = withContext(Dispatchers.IO) { OpenAiStt.transcribe(key, Wav.wrap(clip.pcm, Recorder.RATE), OpenAiStt.promptOf(bias(config))) }
@@ -914,10 +933,11 @@ class AssistActivity : ComponentActivity() {
     }
 
     /** 手機裡的 App 清單（10 分鐘內讀過就用舊的）。 */
-    private fun appsCached(): List<com.voicekey.app.core.AppEntry> {
+    /** 同一時間只讀一次：背景預讀還沒好時，後到的人等它讀完，不要在主執行緒再讀一遍。 */
+    private fun appsCached(): List<com.voicekey.app.core.AppEntry> = synchronized(APPS_LOCK) {
         val now = System.currentTimeMillis()
         appsMemo?.let { if (now - appsMemoAt < 10 * 60_000) return it }
-        return Store.apps(this).also { appsMemo = it; appsMemoAt = now }
+        Store.apps(this).also { appsMemo = it; appsMemoAt = now }
     }
 
     // ---- 畫面 ----
