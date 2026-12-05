@@ -60,6 +60,8 @@ import androidx.lifecycle.lifecycleScope
 import com.voicekey.app.actions.ActionRunner
 import com.voicekey.app.actions.CalVoice
 import com.voicekey.app.core.CalCode
+import com.voicekey.app.core.Confirm
+import com.voicekey.app.core.Sound
 import com.voicekey.app.ai.ClaudeAsk
 import com.voicekey.app.core.ActionType
 import com.voicekey.app.core.Ask
@@ -101,6 +103,10 @@ class AssistActivity : ComponentActivity() {
         var pendingText: String? = null
         private const val LISTEN_TIMEOUT_MS = 12_000L
         private const val QUIET_PASSWORD_MS = 4_000L
+        @Volatile
+        private var appsMemo: List<com.voicekey.app.core.AppEntry>? = null
+        @Volatile
+        private var appsMemoAt = 0L
         private val YES_NO_BIAS = listOf("好", "好的", "確定", "對", "可以", "沒問題", "取消", "不要", "不用")
     }
 
@@ -129,6 +135,15 @@ class AssistActivity : ComponentActivity() {
     private var cloudError = ""
     @Volatile
     private var recorder: Recorder? = null
+
+    /** 計時（排查慢在哪）：這次流程開始的時間、辨識引擎有沒有開始聽到人聲。 */
+    private var flowStart = 0L
+    private var readyLogged = false
+    @Volatile
+    private var speechBegan = false
+
+    /** 聽完先回的那句「收到」：下一句要講話或要聽之前，先等它講完。 */
+    private var ackJob: Job? = null
 
     /** 只有測試版（debuggable）才會有內容：用 adb 預先排好後續要「說」的回答，方便在沒有麥克風的模擬器上跑完整流程。 */
     private val scriptedAnswers = ArrayDeque<String>()
@@ -190,11 +205,15 @@ class AssistActivity : ComponentActivity() {
         flow?.cancel()
         stopListening()
         flow = lifecycleScope.launch { runFlow() }
+        // App 清單（說「打開 LINE」用）先在背景讀好：以前每次聽完才讀，App 多的手機要卡一兩秒
+        lifecycleScope.launch(Dispatchers.IO) { appsCached() }
     }
 
     // ---- 主流程 ----
 
-    private suspend fun runFlow() {
+    private suspend fun runFlow(attempt: Int = 0) {
+        flowStart = System.currentTimeMillis()
+        readyLogged = false
         canRetry = false
         heardText = ""
         answer = ""
@@ -208,6 +227,7 @@ class AssistActivity : ComponentActivity() {
 
         val typed = takeTypedText()
         val learned = Store.learned(this)
+        val word = if (Store.guardMode(this) == Store.GUARD_WORD) Store.confirmWord(this) else ""
         cloudError = ""
         val heard = if (typed != null) listOf(typed) else {
             // 被喊醒的：先回一句，人才知道它醒了（手機靜音時不出聲，只顯示字、震一下）
@@ -218,23 +238,44 @@ class AssistActivity : ComponentActivity() {
                 buzz()
                 say(greeting)
             }
-            show(Mode.LISTENING, "我在聽，請說")
-            hearCommand(config, learned)
+            show(Mode.LISTENING, if (attempt > 0) "請再說一次" else "我在聽，請說")
+            hearCommand(config, learned, word)
         }
         if (heard.isEmpty()) {
-            giveUp(silenceReason(), speak = false)
+            // 辨識引擎本身壞了才直接放棄；只是沒聽清楚：開口講、再聽一次（不要默默跳掉讓人空等）
+            val engineBroken = cloudError.isNotEmpty() ||
+                listenError !in listOf(0, SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+            if (!engineBroken && attempt == 0) {
+                Store.log(this, "沒聽到內容，請他再說一次")
+                show(Mode.WORKING, "沒聽清楚，請再說一次")
+                say("沒聽清楚，請再說一次")
+                return runFlow(attempt + 1)
+            }
+            giveUp(if (engineBroken) silenceReason() else "還是沒聽到，先關掉了，要用再叫我")
             return
         }
+        val heardAt = System.currentTimeMillis()
         heardText = Spoken.redact(heard.first(), secret)
-        Store.log(this, "聽到：${heard.map { Spoken.redact(it, secret) }}")
+        Store.log(this, "聽到：${heard.map { Spoken.redact(it, secret) }}（⏱ 從開始 ${heardAt - flowStart}ms）")
+        // 像 Bixby 一樣：一聽完馬上回應，人才知道它有收到
+        buzz()
+        show(Mode.WORKING, "收到，處理中…")
+        if (Store.ackOn(this) && typed == null) ackJob = lifecycleScope.launch { speaker.say("收到", maxMs = 2_500) }
 
-        val result = Matcher.match(heard, config, Store.apps(this), learned)
+        // 句子頭尾的確認詞（例如「打開A館鐵門確定」）：拿掉再比對，並記下這句是講清楚的
+        val cut = heard.map { Confirm.strip(it, word) }
+        val saidWord = cut.any { it.second }
+        val forMatch = cut.map { it.first }.filter { it.isNotBlank() }.ifEmpty { heard }
+        val apps = appsCached()
+        val result = withContext(Dispatchers.Default) { Matcher.match(forMatch, config, apps, learned) }
+        Store.log(this, "⏱ 比對 ${System.currentTimeMillis() - heardAt}ms" + if (saidWord) "（有說確認詞「$word」）" else "")
         val parsed = result.parsed
         // 不是指令而是在問問題（或擺明說「幫我查…」）：交給問答
         val question = heard.first()
         val unknown = parsed as? Parsed.Unknown
         val asking = Ask.direct(question) ||
-            (unknown != null && unknown.reason.isEmpty()) ||
+            // 比對不到的話「像問題」才交給問答；像指令卻聽錯了（例如鐵門）就請他再說一次，不要丟去查資料讓人空等
+            (unknown != null && unknown.reason.isEmpty() && Ask.looksLikeQuestion(question)) ||
             (unknown == null && result.score < Matcher.EXECUTE && Ask.looksLikeQuestion(question))
         if (asking) {
             if (Store.claudeKey(this).isNotBlank()) {
@@ -243,17 +284,19 @@ class AssistActivity : ComponentActivity() {
             }
             if (unknown != null) {
                 Store.log(this, "比對不到（問答還沒開）")
-                giveUp(
-                    if (Ask.looksLikeQuestion(question)) "這是在問問題，問答功能還沒開，請到設定頁的「問答」貼上金鑰"
-                    else "不好意思，我沒聽懂，可以再說一次嗎",
-                )
+                giveUp("這是在問問題，問答功能還沒開，請到設定頁的「問答」貼上金鑰")
                 return
             }
             // 沒開問答、但比對得到指令：照原本的流程反問
         }
         if (parsed is Parsed.Unknown) {
             Store.log(this, "比對不到")
-            giveUp(parsed.reason.ifEmpty { "不好意思，我沒聽懂，可以再說一次嗎" })
+            if (parsed.reason.isEmpty() && attempt == 0) {
+                show(Mode.WORKING, "我沒聽懂，請再說一次")
+                say("我沒聽懂，請再說一次")
+                return runFlow(attempt + 1)
+            }
+            giveUp(parsed.reason.ifEmpty { "還是沒聽懂，先關掉了，可以換個說法再叫我" })
             return
         }
         val what = Matcher.describe(parsed)
@@ -306,11 +349,18 @@ class AssistActivity : ComponentActivity() {
         val protection = (parsed as? Parsed.Run)?.command?.protection ?: Protection.NONE
         when (protection) {
             Protection.NONE -> {}
-            Protection.CONFIRM -> if (!confirmed && !askYesNo("要${what}，對嗎？")) {
+            Protection.CONFIRM -> if (!confirmed && !saidWord && !askYesNo("要${what}，對嗎？", word)) {
                 giveUp("好，那先不做")
                 return
             }
-            Protection.PASSWORD -> {
+            Protection.PASSWORD -> if (word.isNotEmpty()) {
+                // 確認詞模式（取代密碼）：句子頭尾有說確認詞就直接做；沒說就問一次，說確認詞或按「好」
+                if (saidWord) Store.log(this, "確認詞通過")
+                else if (!askYesNo("要${what}嗎？要的話請說「$word」", word)) {
+                    giveUp("好，那先不做")
+                    return
+                }
+            } else {
                 // 指令和密碼一口氣說完就不用再問第二次
                 val inline = if (Store.lockedMinutes(this) > 0) Spoken.Inline.NONE else Spoken.inlineSecret(heard, secret)
                 when (inline) {
@@ -407,7 +457,7 @@ class AssistActivity : ComponentActivity() {
     }
 
     /** 問「好不好」：可以用說的，也可以直接按畫面上的按鈕；聽不清楚會再問一次，還是不清楚就當作不要。 */
-    private suspend fun askYesNo(question: String): Boolean {
+    private suspend fun askYesNo(question: String, extraYes: String = ""): Boolean {
         val tap = CompletableDeferred<Boolean>()
         choice = tap
         try {
@@ -426,6 +476,7 @@ class AssistActivity : ComponentActivity() {
                             when {
                                 Spoken.isNo(answer) -> false
                                 Spoken.isYes(answer) -> true
+                                extraYes.isNotEmpty() && answer.any { Sound.clean(it).contains(Sound.clean(extraYes)) || Confirm.endsWithWord("要$it", extraYes) } -> true
                                 else -> null
                             }
                         }
@@ -539,6 +590,7 @@ class AssistActivity : ComponentActivity() {
         show(Mode.OK, "")
         canRetry = true
         val silent = speaker.muted()
+        afterAck()
         speaker.say(reply.text, maxMs = 90_000)
         // 唸完再留一下讓人看；靜音時沒唸，就留久一點
         delay(if (silent) 60_000 else 20_000)
@@ -579,6 +631,7 @@ class AssistActivity : ComponentActivity() {
         show(Mode.OK, "")
         canRetry = true
         val silent = speaker.muted()
+        afterAck()
         speaker.say(r.say, maxMs = 30_000)
         if (calUndo != null) {
             // 唸完接著聽一下：說「取消」就撤回（不出聲，畫面上的綠點表示在聽）
@@ -675,10 +728,10 @@ class AssistActivity : ComponentActivity() {
      *   cloud：不用內建，錄完直接送雲端。
      * 確認（好／取消）和密碼一律走手機內建，密碼的聲音不會送到雲端。
      */
-    private suspend fun hearCommand(config: Config, learned: Map<String, String>): List<String> {
+    private suspend fun hearCommand(config: Config, learned: Map<String, String>, word: String = ""): List<String> {
         val mode = Store.sttMode(this)
         val key = Store.openAiKey(this)
-        if (mode == "google" || key.isBlank()) return listen(bias(config), showHeard = true)
+        if (mode == "google" || key.isBlank()) return listen(bias(config) + listOfNotNull(word.ifBlank { null }), showHeard = true, endWord = word)
         scriptedAnswers.removeFirstOrNull()?.let { return if (it.isBlank()) emptyList() else listOf(it) }
 
         val rec = Recorder()
@@ -729,7 +782,7 @@ class AssistActivity : ComponentActivity() {
 
     /** 內建辨識的結果夠不夠用：對得上固定指令／聯絡人／App／存過的地點，或是只是要把畫面交出去，就不必再送雲端。 */
     private fun sureEnough(g: List<String>, config: Config, learned: Map<String, String>): Boolean {
-        val r = Matcher.match(g, config, Store.apps(this), learned)
+        val r = Matcher.match(g, config, appsCached(), learned)
         if (r.score < Matcher.EXECUTE) return false
         return when (val p = r.parsed) {
             is Parsed.Run, is Parsed.Call, is Parsed.Open, is Parsed.Media -> true
@@ -740,14 +793,32 @@ class AssistActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun listen(biasStrings: List<String>, showHeard: Boolean, timeoutMs: Long = LISTEN_TIMEOUT_MS): List<String> {
+    /**
+     * 聽一句。timeoutMs 到了但人正講到一半（引擎已經聽到人聲）不砍掉，再給它講完（最多 8 秒）——
+     * 以前在這裡把講到一半的密碼切掉，結果一直說「沒聽到」。
+     * endWord＝確認詞：一邊聽一邊看，句尾出現確認詞就馬上收工，不用等引擎判斷安靜（省一兩秒）。
+     */
+    private suspend fun listen(biasStrings: List<String>, showHeard: Boolean, timeoutMs: Long = LISTEN_TIMEOUT_MS, endWord: String = ""): List<String> {
+        afterAck()
         scriptedAnswers.removeFirstOrNull()?.let { return if (it.isBlank()) emptyList() else listOf(it) }
-        val result = withTimeoutOrNull(timeoutMs) { listenOnce(biasStrings, showHeard) }
+        speechBegan = false
+        val result = coroutineScope {
+            val job = async { listenOnce(biasStrings, showHeard, endWord = endWord) }
+            val r = withTimeoutOrNull(timeoutMs) { job.await() }
+                ?: if (speechBegan) withTimeoutOrNull(8_000) { job.await() } else null
+            job.cancel()
+            r
+        }
         stopListening()
         return result ?: emptyList()
     }
 
-    private suspend fun listenOnce(biasStrings: List<String>, showHeard: Boolean, audio: ParcelFileDescriptor? = null): List<String> =
+    private suspend fun afterAck() {
+        ackJob?.join()
+        ackJob = null
+    }
+
+    private suspend fun listenOnce(biasStrings: List<String>, showHeard: Boolean, audio: ParcelFileDescriptor? = null, endWord: String = ""): List<String> =
         suspendCancellableCoroutine { cont ->
             val component = Store.recognizer(this)
             listenError = 0
@@ -762,17 +833,24 @@ class AssistActivity : ComponentActivity() {
             }
             recognizer = sr
             sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { if (audio == null) buzz() }
-                override fun onBeginningOfSpeech() {}
+                override fun onReadyForSpeech(params: Bundle?) {
+                    if (audio == null) buzz()
+                    if (!readyLogged) { readyLogged = true; Store.log(this@AssistActivity, "⏱ 開始聽 ${System.currentTimeMillis() - flowStart}ms") }
+                }
+                override fun onBeginningOfSpeech() { speechBegan = true }
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() { if (mode == Mode.LISTENING) mode = Mode.WORKING }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
 
                 override fun onPartialResults(partial: Bundle?) {
-                    if (!showHeard) return
-                    partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { heardText = Spoken.redact(it, redactSecret) }
+                    val p = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() } ?: return
+                    if (showHeard) heardText = Spoken.redact(p, redactSecret)
+                    // 句尾已經說了確認詞＝講完了：馬上用這句，不等引擎判斷安靜
+                    if (endWord.isNotEmpty() && Confirm.endsWithWord(p, endWord) && cont.isActive) {
+                        Store.log(this@AssistActivity, "句尾聽到確認詞，馬上處理")
+                        cont.resume(listOf(p))
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -830,7 +908,17 @@ class AssistActivity : ComponentActivity() {
 
     // ---- 語音回覆 ----
 
-    private suspend fun say(text: String) = speaker.say(text)
+    private suspend fun say(text: String) {
+        afterAck()
+        speaker.say(text)
+    }
+
+    /** 手機裡的 App 清單（10 分鐘內讀過就用舊的）。 */
+    private fun appsCached(): List<com.voicekey.app.core.AppEntry> {
+        val now = System.currentTimeMillis()
+        appsMemo?.let { if (now - appsMemoAt < 10 * 60_000) return it }
+        return Store.apps(this).also { appsMemo = it; appsMemoAt = now }
+    }
 
     // ---- 畫面 ----
 

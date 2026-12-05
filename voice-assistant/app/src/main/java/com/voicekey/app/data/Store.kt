@@ -48,6 +48,11 @@ object Store {
     private const val KEY_QUIET_END = "quiet_end"
     private const val KEY_MUTE_RESPECT = "mute_respect"
     private const val KEY_CAL_LINK = "cal_link"
+    private const val KEY_GUARD = "guard_mode"
+    private const val KEY_CONFIRM_WORD = "confirm_word"
+    private const val KEY_ACK = "ack_on"
+    const val GUARD_WORD = "word"
+    const val GUARD_PASSWORD = "password"
     private const val LEARNED_MAX = 200
     private const val KEY_FAILS = "secret_fails"
     private const val KEY_LOCK_UNTIL = "secret_lock_until"
@@ -283,6 +288,15 @@ object Store {
     const val AI_MODEL_DEFAULT = "claude-opus-5-5"
     fun claudeKey(ctx: Context): String = prefs(ctx).getString(KEY_CLAUDE, "").orEmpty()
     fun setClaudeKey(ctx: Context, key: String) { prefs(ctx).edit().putString(KEY_CLAUDE, key.trim()).apply() }
+
+    /** 開鐵門這類指令的保護方式：word＝句子頭尾加確認詞（預設）、password＝要說密碼（舊的做法）。 */
+    fun guardMode(ctx: Context): String = prefs(ctx).getString(KEY_GUARD, GUARD_WORD) ?: GUARD_WORD
+    fun setGuardMode(ctx: Context, v: String) { prefs(ctx).edit().putString(KEY_GUARD, v).apply() }
+    fun confirmWord(ctx: Context): String = prefs(ctx).getString(KEY_CONFIRM_WORD, "確定").orEmpty().ifBlank { "確定" }
+    fun setConfirmWord(ctx: Context, v: String) { prefs(ctx).edit().putString(KEY_CONFIRM_WORD, v.trim()).apply() }
+    /** 聽完先回一聲「收到」。 */
+    fun ackOn(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ACK, true)
+    fun setAckOn(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean(KEY_ACK, v).apply() }
 
     /** 公司行事曆的語音快捷連線碼（vk_…@主機）：只存在這支手機，不隨匯出設定帶出去。 */
     fun calLink(ctx: Context): com.voicekey.app.core.CalCode.Link? =

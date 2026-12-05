@@ -301,4 +301,27 @@ class MatcherTest {
         val ra = Matcher.match(listOf("打開A館鐵門1234"), cfg, apps)
         assertEquals(a, (ra.parsed as Parsed.Run).command)
     }
+
+    @Test fun confirmWordInsteadOfPassword() {
+        // Jason 12/05：不用密碼，改成「打開A館鐵門確定」（頭尾加確認詞）
+        val a = gate.copy(id = "a", name = "打開A館鐵門", triggers = listOf("打開A館鐵門", "開A館鐵門", "開啟A館鐵門"))
+        val b = gate.copy(id = "b", name = "打開B館鐵門", triggers = listOf("打開B館鐵門", "開B館鐵門", "開啟B館鐵門"))
+        val cfg = Config(listOf(a, b), emptyList(), emptyList())
+        for (h in listOf("打開A館鐵門確定", "打開A館鐵門，確定", "確定打開A館鐵門", "確定打開A館鐵門確定", "打開a館鐵門 卻定")) {
+            val (rest, hit) = Confirm.strip(h, "確定")
+            assertTrue(h, hit)
+            val r = Matcher.match(listOf(rest), cfg, apps)
+            assertEquals(h, a, (r.parsed as Parsed.Run).command)
+            assertTrue("$h → ${r.score}", r.score >= Matcher.EXECUTE)
+        }
+        val (same, hit) = Confirm.strip("打開A館鐵門", "確定")
+        assertFalse(hit)
+        assertEquals("打開A館鐵門", same)
+        // 自訂的詞、頭尾包住
+        assertTrue(Confirm.strip("呼叫打開B館鐵門呼叫", "呼叫").let { it.second && it.first == "打開B館鐵門" })
+        // 一邊聽：句尾出現確認詞就可以收工
+        assertTrue(Confirm.endsWithWord("打開A館鐵門確定", "確定"))
+        assertFalse(Confirm.endsWithWord("確定", "確定"))
+        assertFalse(Confirm.endsWithWord("打開A館鐵門", "確定"))
+    }
 }

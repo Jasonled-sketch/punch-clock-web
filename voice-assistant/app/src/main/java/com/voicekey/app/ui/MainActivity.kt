@@ -273,7 +273,9 @@ class MainActivity : ComponentActivity() {
 
             Section("語音回覆的聲音") { VoiceSettings() }
 
-            Section("密碼（保護開鐵門這類指令）") {
+            Section("確認詞（保護開鐵門這類指令，取代密碼）") { GuardSettings() }
+
+            Section("密碼（舊的做法，上面選「密碼」才用）") {
                 val has = Store.secret(this@MainActivity).isNotEmpty()
                 Text(if (has) "已設定密碼" else "尚未設定密碼", color = if (has) Color(0xFF1A7F37) else Color(0xFFCF222E))
                 OutlinedButton(onClick = { showSecret = true }) { Text(if (has) "更改密碼" else "設定密碼") }
@@ -597,6 +599,27 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun GuardSettings() {
+        var mode by remember { mutableStateOf(Store.guardMode(this)) }
+        var word by remember { mutableStateOf(Store.confirmWord(this)) }
+        val modes = listOf(Store.GUARD_WORD to "確認詞（建議）", Store.GUARD_PASSWORD to "密碼（舊的做法）")
+        Picker("保護方式", modes.firstOrNull { it.first == mode }?.second ?: mode, modes.map { it.second }) { i ->
+            mode = modes[i].first
+            Store.setGuardMode(this, mode)
+        }
+        if (mode == Store.GUARD_WORD) {
+            OutlinedTextField(
+                value = word, onValueChange = { word = it.take(6); if (it.isNotBlank()) Store.setConfirmWord(this, it.take(6)) },
+                label = { Text("確認詞") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            Hint("說「打開A館鐵門，$word」：句尾一聽到「$word」就馬上執行，不用等、不會再問。")
+            Hint("也可以放前面或頭尾都放：「${word}打開A館鐵門」「${word}打開A館鐵門$word」。")
+            Hint("沒說「$word」的話，它會問一次「要打開A館鐵門嗎？」，說「$word」或按「好」才做，免得講錯開錯門。")
+            Hint("建議用「確定」：兩個字、聲音清楚，語音辨識不容易聽錯。")
+        }
+    }
+
+    @Composable
     private fun CalLinkSettings() {
         val scope = rememberCoroutineScope()
         var saved by remember { mutableStateOf(Store.calLink(this)) }
@@ -706,6 +729,12 @@ class MainActivity : ComponentActivity() {
             Switch(checked = muteRespect, onCheckedChange = { muteRespect = it; Store.setMuteRespect(this@MainActivity, it) })
         }
         Hint("開會時把手機切靜音或震動，語音快捷就完全不講話（包含被喊醒的回應），只在畫面上顯示字、用震動提示。指令照常會做。")
+        var ack by remember { mutableStateOf(Store.ackOn(this)) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("聽完先回「收到」", Modifier.weight(1f))
+            Switch(checked = ack, onCheckedChange = { ack = it; Store.setAckOn(this@MainActivity, it) })
+        }
+        Hint("你一講完就先回一聲「收到」、震一下，畫面顯示「收到，處理中…」，不用懷疑它有沒有聽到。")
 
         if (engines.size > 1) {
             Picker(
