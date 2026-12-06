@@ -282,13 +282,14 @@ class AssistActivity : ComponentActivity() {
         val saidWord = cut.any { it.second }
         val forMatch = cut.map { it.first }.filter { it.isNotBlank() }.ifEmpty { heard }
         var appsMs = 0L
+        var matchMs = 0L
         val result = withContext(Dispatchers.Default) {
             val t = System.currentTimeMillis()
             val apps = appsCached()
             appsMs = System.currentTimeMillis() - t
-            Matcher.match(forMatch, config, apps, learned)
+            Matcher.match(forMatch, config, apps, learned).also { matchMs = System.currentTimeMillis() - t - appsMs }
         }
-        Store.log(this, "⏱ 比對 ${System.currentTimeMillis() - heardAt}ms（App 清單 ${appsMs}ms）" + if (saidWord) "（有說確認詞「$word」）" else "")
+        Store.log(this, "⏱ 比對 ${System.currentTimeMillis() - heardAt}ms（App 清單 ${appsMs}ms、比對本身 ${matchMs}ms）" + if (saidWord) "（有說確認詞「$word」）" else "")
         val parsed = result.parsed
         // 不是指令而是在問問題（或擺明說「幫我查…」）：交給問答
         val question = heard.first()
