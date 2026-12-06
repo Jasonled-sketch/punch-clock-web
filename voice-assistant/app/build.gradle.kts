@@ -20,8 +20,8 @@ android {
         applicationId = "com.voicekey.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 16
-        versionName = "0.13.0"
+        versionCode = 17
+        versionName = "0.14.0"
     }
 
     signingConfigs {
