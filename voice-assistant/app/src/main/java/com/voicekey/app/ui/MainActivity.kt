@@ -298,15 +298,17 @@ class MainActivity : ComponentActivity() {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = {
-                        copy(Store.toJson(config))
-                        toast("設定已複製（不含密碼），貼到記事本保存")
+                        // 鐵門網址＝鑰匙，不跟著匯出（12-07）：匯出檔裡呼叫網址的指令網址一律是空的
+                        copy(Store.toJson(com.voicekey.app.core.ExportSafe.strip(config)))
+                        toast("設定已複製（不含密碼、不含鐵門網址），貼到記事本保存")
                     }) { Text("匯出設定") }
                     OutlinedButton(onClick = {
                         val raw = paste()
                         val parsed = runCatching { Store.fromJson(raw) }.getOrNull()
                         if (parsed == null || raw.isBlank()) toast("剪貼簿裡不是有效的設定") else {
-                            update(parsed)
-                            toast("已匯入 ${parsed.commands.size} 個指令、${parsed.contacts.size} 位聯絡人")
+                            // 匯出檔不帶網址：手機上原本有的鐵門網址留著，不被洗掉
+                            update(com.voicekey.app.core.ExportSafe.mergeImport(config, parsed))
+                            toast("已匯入 ${parsed.commands.size} 個指令、${parsed.contacts.size} 位聯絡人（鐵門網址用手機上原本的）")
                         }
                     }) { Text("從剪貼簿匯入") }
                 }
@@ -884,6 +886,7 @@ class MainActivity : ComponentActivity() {
                     when (type) {
                         ActionType.WEBHOOK -> {
                             Field("網址（易微聯 Webhook 等）", target, KeyboardType.Uri) { target = it }
+                            Hint("這個網址等於鐵門鑰匙：只存在這支手機，「匯出設定」不會帶出去。不要貼到 LINE、記事本或信件裡——很多 App 會自動預覽連結，等於幫你按了一次。")
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("用 POST 送出")
                                 Spacer(Modifier.width(8.dp))
