@@ -19,10 +19,15 @@ object ExportSafe {
      */
     fun mergeImport(current: Config, incoming: Config): Config = incoming.copy(
         commands = incoming.commands.map { cmd ->
-            if (cmd.type != ActionType.WEBHOOK || cmd.target.isNotBlank()) return@map cmd
+            if (cmd.type != ActionType.WEBHOOK) return@map cmd
             val old = current.commands.firstOrNull { it.id == cmd.id && it.type == ActionType.WEBHOOK }
                 ?: current.commands.firstOrNull { it.name == cmd.name && it.type == ActionType.WEBHOOK }
-            if (old == null) cmd else cmd.copy(target = old.target, method = old.method, body = old.body)
+            // 保護只能變嚴、不能被匯入檔放寬（12-09 審查：匯入一個「不用確認」的檔就能拆掉鐵門保護）
+            val guard = listOfNotNull(cmd.protection, old?.protection, Protection.CONFIRM).maxBy { it.ordinal }
+            when {
+                cmd.target.isNotBlank() || old == null -> cmd.copy(protection = guard)
+                else -> cmd.copy(target = old.target, method = old.method, body = old.body, protection = guard)
+            }
         },
     )
 }

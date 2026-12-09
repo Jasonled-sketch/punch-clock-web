@@ -109,6 +109,8 @@ class VkSession(context: Context) : VoiceInteractionSession(context) {
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
+        // 聆聽畫面已經開了才到的截圖：那是開畫面之後的樣子（可能拍到我們自己），不要（12-09 審查）
+        if (!waiting) return
         shot = screenshot
         shotAt = System.currentTimeMillis()
         if (waiting) {

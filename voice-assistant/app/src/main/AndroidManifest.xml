@@ -41,15 +41,16 @@
 
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.VoiceKey"
-        android:usesCleartextTraffic="true">
+        android:theme="@style/Theme.VoiceKey">
 
         <!-- 聆聽畫面：桌面圖示、長按側鍵（預設數位助理）、耳機按鍵都從這裡進來 -->
         <activity
             android:name=".assist.AssistActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/app_name"

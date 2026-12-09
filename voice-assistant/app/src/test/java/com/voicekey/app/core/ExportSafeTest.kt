@@ -40,4 +40,13 @@ class ExportSafeTest {
         val withUrl = Config(listOf(gateA.copy(target = "https://hook.example/new")), emptyList(), emptyList())
         assertEquals("https://hook.example/new", ExportSafe.mergeImport(cfg, withUrl).commands[0].target)
     }
+
+    @Test fun importCannotLowerGateProtection() {
+        // 12-09 審查：匯入檔把鐵門改成「不用確認」，不能真的把保護拆掉
+        val loosened = Config(listOf(gateA.copy(target = "", protection = Protection.NONE), gateB.copy(target = "", protection = Protection.NONE)), emptyList(), emptyList())
+        val merged = ExportSafe.mergeImport(cfg, loosened)
+        assertEquals(Protection.PASSWORD, merged.commands.first { it.id == "a" }.protection)   // 手機上原本是密碼 → 留密碼
+        assertEquals(Protection.CONFIRM, merged.commands.first { it.id == "b" }.protection)    // 鐵門最少要確認
+        assertEquals("https://hook.example/aaa", merged.commands.first { it.id == "a" }.target)
+    }
 }

@@ -23,6 +23,13 @@ class AskTest {
         assertTrue(Ask.direct("查一下高鐵時刻"))
         assertFalse(Ask.direct("打開鐵門"))
         assertFalse(Ask.direct("導航到高雄車站"))
+        // Jason 12-09：「請幫我找…」「請幫我查…」都要直接交給問答
+        assertTrue(Ask.direct("請幫我查今天的金價"))
+        assertTrue(Ask.direct("請幫我找岡山的羊肉爐"))
+        assertTrue(Ask.direct("麻煩幫我查一下高鐵"))
+        assertTrue(Ask.direct("你幫我找附近的加油站"))
+        assertFalse(Ask.direct("請打開鐵門"))
+        assertFalse(Ask.direct("你好"))
     }
 
     @Test fun commandsStayCommands() {

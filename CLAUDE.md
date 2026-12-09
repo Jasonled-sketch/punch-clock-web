@@ -35,3 +35,5 @@
 - Kotlin／Compose；建置：`gradle --no-daemon -q :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease`（在 `voice-assistant/` 裡跑）。
 - 語音辨識：Google 給的「最後結果」（含多個候選）比「一邊聽一邊出來的字」準很多；
   不可以為了快拿一邊聽的字當最後結果（v0.14.0 這樣做，辨識變差，v0.14.2 改回）。
+- 鐵門（呼叫網址）的保護不能被設定、匯入、打字放寬：一定解鎖、一定確認、確認只認確認詞本身或按鈕（`Spoken.gateYes`，測試在 `GateSafetyTest`）。
+- 「請幫我查／找」走公司電腦的 Claude Code 對話（usled-linebot `/cal/api/voice/ask` → bridge `voicechat.js`）；送出前先 `Spoken.stripSecret` 拿掉密碼。

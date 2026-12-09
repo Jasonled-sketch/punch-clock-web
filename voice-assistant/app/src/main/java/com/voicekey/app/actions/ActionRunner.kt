@@ -35,7 +35,8 @@ object ActionRunner {
 
     /** 需要先解鎖手機才做得到的動作。 */
     fun needsUnlock(p: Parsed): Boolean = when (p) {
-        is Parsed.Run -> p.command.requireUnlock || p.command.type != ActionType.WEBHOOK
+        // 12-09 審查：鐵門（呼叫網址）一律要先解鎖——鎖著的手機誰都能對它講話
+        is Parsed.Run -> true
         is Parsed.Call -> p.channel == Channel.LINE
         is Parsed.Open, is Parsed.Navigate, is Parsed.Schedule, is Parsed.Keep -> true
         is Parsed.Media -> false
@@ -186,17 +187,20 @@ object ActionRunner {
     }
 
     private suspend fun runCommand(activity: Activity, c: Command): Outcome = when (c.type) {
-        ActionType.WEBHOOK -> webhook(c)
+        ActionType.WEBHOOK -> webhook(c, allowHttp = (activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0)
         ActionType.OPEN_APP -> openApp(activity, c.target)
         ActionType.OPEN_URL -> openUrl(activity, c.target)
         ActionType.CALL_PHONE -> phoneCall(activity, c.target)
         ActionType.LINE_CALL -> lineCall(activity, c.target)
     }
 
-    private suspend fun webhook(c: Command): Outcome {
+    private suspend fun webhook(c: Command, allowHttp: Boolean): Outcome {
         val url = c.target.trim()
         if (url.isEmpty()) return Outcome(false, "${c.name}還沒有設定網址，請到設定頁填寫")
-        return withContext(Dispatchers.IO) {
+        // 網址＝鑰匙：沒加密的 http 在公共 Wi-Fi 上看得到，正式版只收 https（測試版要連模擬器的假伺服器）
+        if (!url.startsWith("https://", ignoreCase = true) && !allowHttp) return Outcome(false, "${c.name}的網址要是 https 開頭才安全，請到設定頁改")
+        // 已經送出去就一定做完（畫面被關也不中斷）：不然鐵門開了卻沒紀錄、沒講，人會再講一次
+        return withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
             try {
                 val conn = URL(url).openConnection() as HttpURLConnection
                 conn.connectTimeout = 8000

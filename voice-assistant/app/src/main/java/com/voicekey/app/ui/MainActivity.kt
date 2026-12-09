@@ -92,6 +92,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 設定頁有鐵門網址、金鑰：不准截圖、最近使用的 App 畫面也看不到內容（12-09 審查）
+        window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
         config = Store.config(this)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF1F6FEB))) {
@@ -592,7 +594,7 @@ class MainActivity : ComponentActivity() {
             if (saved.isNotBlank()) OutlinedButton(onClick = { Store.setOpenAiKey(this@MainActivity, ""); saved = ""; toast("金鑰已移除") }) { Text("移除金鑰") }
         }
         Hint("金鑰只存在這支手機，不會隨「匯出設定」帶出去。用的是跟公司行事曆「提醒代辦用講的」同一個辨識模型。")
-        Hint("「好／取消」和密碼一律用手機內建辨識，密碼的聲音不會送到雲端。")
+        Hint("「好／取消」和密碼一律用手機內建辨識；用「密碼」保護時，連下指令那句也改用手機內建（常連密碼一起講），密碼的聲音不會送到雲端。")
         Hint("兩段式如果反而聽不到或變慢，改選「一律送雲端」或「只用手機內建」。")
         HorizontalDivider()
         Text("已經記住 $learnedCount 種你的說法")
@@ -885,7 +887,8 @@ class MainActivity : ComponentActivity() {
                     Picker("做什麼", type.label, ActionType.entries.map { it.label }) { type = ActionType.entries[it] }
                     when (type) {
                         ActionType.WEBHOOK -> {
-                            Field("網址（易微聯 Webhook 等）", target, KeyboardType.Uri) { target = it }
+                            // 鍵盤用密碼模式：輸入法不記、不建議、不同步到雲端字典
+                            Field("網址（易微聯 Webhook 等，要 https 開頭）", target, KeyboardType.Password) { target = it }
                             Hint("這個網址等於鐵門鑰匙：只存在這支手機，「匯出設定」不會帶出去。不要貼到 LINE、記事本或信件裡——很多 App 會自動預覽連結，等於幫你按了一次。")
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("用 POST 送出")
@@ -1009,8 +1012,8 @@ class MainActivity : ComponentActivity() {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Hint("建議 4 到 6 位數字，執行受保護的指令時要用說的。")
-                    Field("密碼", a, KeyboardType.Number) { a = it }
-                    Field("再輸入一次", b, KeyboardType.Number) { b = it }
+                    Field("密碼", a, KeyboardType.NumberPassword, secret = true) { a = it }
+                    Field("再輸入一次", b, KeyboardType.NumberPassword, secret = true) { b = it }
                 }
             },
             confirmButton = {
@@ -1061,11 +1064,13 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Field(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
+    private fun Field(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, secret: Boolean = false, onChange: (String) -> Unit) {
         OutlinedTextField(
             value = value, onValueChange = onChange, label = { Text(label) },
             singleLine = true, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+            visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation()
+                else androidx.compose.ui.text.input.VisualTransformation.None,
         )
     }
 

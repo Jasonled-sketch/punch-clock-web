@@ -24,6 +24,13 @@ object Confirm {
         return if (hit) t to true else text to false
     }
 
+    /** 整句就是確認詞本身（聽成同音字也算），例如被問「要開鐵門嗎」時回「確定」。 */
+    fun isWord(text: String, word: String): Boolean {
+        val w = Sound.clean(word)
+        val t = Sound.clean(text)
+        return w.isNotEmpty() && t.length == w.length && same(t, w)
+    }
+
     /** 一邊聽一邊看：句尾已經出現確認詞＝講完了，可以馬上收工，不用等辨識引擎判斷安靜。 */
     fun endsWithWord(partial: String, word: String): Boolean {
         val w = Sound.clean(word)

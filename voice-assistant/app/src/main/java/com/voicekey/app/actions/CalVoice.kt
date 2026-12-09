@@ -153,6 +153,40 @@ object CalVoice {
         }
     }
 
+    /** 電腦問答的結果：answer 有字＝好了；offline＝電腦沒開（可改用手機自己的金鑰）；error＝其他失敗。 */
+    data class Answer(val answer: String = "", val error: String = "", val offline: Boolean = false, val notAllowed: Boolean = false)
+
+    /**
+     * 「請幫我查／找…」交給 Jason 電腦上的 Claude Code（訂閱額度，同一個常駐對話）：
+     * 先送出、再每 1.5 秒問一次好了沒，最多等 waitMs。
+     */
+    fun askPc(link: CalCode.Link, question: String, waitMs: Long = 150_000, onWait: (Int) -> Unit = {}): Answer {
+        val start = try {
+            call(link, "POST", "/ask", JSONObject().put("q", question))
+        } catch (e: IOException) {
+            return Answer(error = "網路不通，問不到電腦", offline = true)
+        }
+        val id = start.json?.optString("id").orEmpty()
+        if (start.code != 200 || id.isEmpty()) {
+            return Answer(error = errorOf(start), offline = start.code == 503 || start.code == 404, notAllowed = start.code == 403)
+        }
+        val until = System.currentTimeMillis() + waitMs
+        var n = 0
+        while (System.currentTimeMillis() < until) {
+            Thread.sleep(1_500)
+            n++
+            onWait(n)
+            val r = try { call(link, "GET", "/ask/$id", null) } catch (e: IOException) { continue }
+            val j = r.json ?: continue
+            when (j.optString("state")) {
+                "done" -> return Answer(answer = j.optString("answer"))
+                "failed" -> return Answer(error = j.optString("error").ifBlank { "電腦端失敗" })
+            }
+            if (r.code != 200) return Answer(error = errorOf(r))
+        }
+        return Answer(error = "電腦查太久了（超過 ${waitMs / 1000} 秒），先不等了")
+    }
+
     fun undo(link: CalCode.Link, id: String): Reply = try {
         val r = call(link, "POST", "/undo", JSONObject().put("id", id))
         if (r.code == 200) Reply(true, "好，剛剛那筆取消了") else Reply(false, errorOf(r))

@@ -147,6 +147,13 @@ class WakeService : Service() {
         /** 聆聽畫面要用麥克風：先停聽。 */
         fun pause() { uiOpen = true; instance?.pauseEngine() }
 
+        /** 聆聽畫面開始聽之前：等呼喊喚醒真的把麥克風放掉（pause 是排進主執行緒才做的），最多等 maxMs。 */
+        suspend fun awaitPaused(maxMs: Long = 800) {
+            val svc = instance ?: return
+            val end = System.currentTimeMillis() + maxMs
+            while (svc.listening && System.currentTimeMillis() < end) kotlinx.coroutines.delay(20)
+        }
+
         /** 聆聽畫面關了：接著聽。 */
         fun resume() { uiOpen = false; instance?.resumeEngine() }
     }

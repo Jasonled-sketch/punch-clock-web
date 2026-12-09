@@ -11,9 +11,13 @@ object Ask {
         "嗎", "天氣", "價格", "價錢", "匯率", "股價", "新聞", "意思",
     )
 
+    /** 句首的客氣話：「請幫我查」「麻煩幫我找」「你幫我查一下」都算擺明要查。 */
+    private val POLITE = Regex("^(?:請你|請|麻煩你|麻煩|你|那)+")
+
     fun direct(text: String): Boolean {
         val t = text.trim()
-        return DIRECT.any { t.startsWith(it) }
+        val bare = POLITE.replace(t, "")
+        return DIRECT.any { t.startsWith(it) || bare.startsWith(it) }
     }
 
     fun looksLikeQuestion(text: String): Boolean {

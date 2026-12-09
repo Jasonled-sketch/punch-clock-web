@@ -2,7 +2,14 @@ package com.voicekey.app.core
 
 /** 「確定／取消」與口說密碼的判讀。 */
 object Spoken {
-    private val NO = listOf("取消", "不要", "不用", "不是", "不對", "不行", "算了", "否", "停", "no", "cancel")
+    private val NO = listOf(
+        "取消", "不要", "不用", "不是", "不對", "不行", "算了", "否", "停", "no", "cancel",
+        // 12-09 審查：「我不確定」以前被當成「確定」→ 會開門
+        "不確定", "不確認", "不好", "等一下", "等等", "先不", "不太", "不知道", "不一定",
+    )
+    /** 開鐵門這類指令的確認：只收「整句就是一個肯定的短詞」，不收句子裡剛好有「好」「要」「對」的。 */
+    private val SHORT_YES = setOf("好", "好的", "好啊", "對", "對的", "是", "是的", "確定", "確認", "可以", "要", "沒錯", "ok", "okay", "yes")
+    private val FILLER = Regex("[\\s，。,.!！?？、~～啊啦喔哦吧耶]+")
     private val YES = listOf("確定", "確認", "沒錯", "沒問題", "可以", "執行", "是", "對", "好", "要", "行", "yes", "ok", "okay")
     private val YES_SOUND = listOf(listOf("que", "din"), listOf("que", "len"))
 
@@ -30,6 +37,39 @@ object Spoken {
             val canon = Phonetic.tokens(c).map(Phonetic::canon)
             YES_SOUND.any { containsRun(canon, it) }
         }
+    }
+
+    /**
+     * 開鐵門這類指令的「要不要做」：比一般的「好／對」嚴格。
+     * word 有設（確認詞模式）＝整句只能是確認詞本身（聽成同音字也算）；沒設＝整句只能是一個肯定的短詞。
+     * 只看前兩個候選；有任何否定的字就是不要。
+     */
+    fun gateYes(candidates: List<String>, word: String): Boolean {
+        if (candidates.isEmpty() || isNo(candidates)) return false
+        return candidates.take(2).any { c ->
+            val t = FILLER.replace(c.lowercase(), "")
+            if (t.isEmpty()) return@any false
+            if (word.isNotBlank()) {
+                if (Confirm.isWord(t, word)) return@any true
+                val (rest, hit) = Confirm.strip(t, word)
+                hit && FILLER.replace(rest, "").let { it.isEmpty() || it in SHORT_YES || Confirm.isWord(it, word) }
+            } else {
+                t in SHORT_YES
+            }
+        }
+    }
+
+    /**
+     * 要送去雲端（問答、行事曆）或寫進紀錄的文字：把口說密碼拿掉。
+     * 除了跟設定一模一樣的字，數字密碼聽成「一二三四」「1 2 3 4」這類寫法也要認得出來。
+     */
+    fun stripSecret(text: String, secret: String): String {
+        val s = secret.trim()
+        if (s.isEmpty()) return text
+        var t = text.replace(s, "")
+        val want = digits(s)
+        if (want.length >= 3) t = DIGIT_RUN.replace(t) { m -> if (digits(m.value).contains(want)) "" else m.value }
+        return t.replace(Regex("\\s{2,}"), " ").trim()
     }
 
     /** 從一句話裡挑出數字，例如「密碼是一二三四」→ "1234"。 */
