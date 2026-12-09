@@ -104,11 +104,11 @@ class AssistActivity : ComponentActivity() {
         private const val LISTEN_TIMEOUT_MS = 12_000L
         private const val QUIET_PASSWORD_MS = 4_000L
         private const val ACK_AFTER_MS = 700L
-        private val STABLE_TOKEN = Any()
-        /** Google 說「講完了」之後，最後結果最多等這麼久，再久就用剛剛一邊聽一邊出來的字。 */
-        private const val FINAL_WAIT_MS = 800L
-        /** 一邊聽出來的字停住這麼久、而且已經是一個確定的指令＝講完了，不用等 Google 判斷安靜。 */
-        private const val STABLE_MS = 700L
+        /**
+         * 句尾聽到確認詞、請 Google 收尾之後，最後結果最多等這麼久（正常 1 秒內就來）。
+         * ⚠️ 不可以為了快拿「一邊聽一邊出來的字」當結果：那些字比最後結果不準很多、又只有一個候選（v0.14.0 的教訓）。
+         */
+        private const val FINAL_AFTER_STOP_MS = 2_500L
         @Volatile
         private var appsMemo: List<com.voicekey.app.core.AppEntry>? = null
         @Volatile
@@ -778,8 +778,7 @@ class AssistActivity : ComponentActivity() {
     private suspend fun hearCommand(config: Config, learned: Map<String, String>, word: String = ""): List<String> {
         val mode = Store.sttMode(this)
         val key = Store.openAiKey(this)
-        val quick: (String) -> Boolean = { quickEnough(it, config, learned, word) }
-        if (mode == "google" || key.isBlank()) return listen(bias(config) + listOfNotNull(word.ifBlank { null }), showHeard = true, endWord = word, quick = quick)
+        if (mode == "google" || key.isBlank()) return listen(bias(config) + listOfNotNull(word.ifBlank { null }), showHeard = true, endWord = word)
         scriptedAnswers.removeFirstOrNull()?.let { return if (it.isBlank()) emptyList() else listOf(it) }
 
         val rec = Recorder()
@@ -797,7 +796,7 @@ class AssistActivity : ComponentActivity() {
             coroutineScope {
                 val clipJob = async(Dispatchers.IO) { rec.record(tee) }
                 val fd = pipeRead
-                val google: Deferred<List<String>>? = if (fd != null) async { withTimeoutOrNull(LISTEN_TIMEOUT_MS + 4000) { listenOnce(bias(config), true, fd, quick = quick) } ?: emptyList<String>() } else null
+                val google: Deferred<List<String>>? = if (fd != null) async { withTimeoutOrNull(LISTEN_TIMEOUT_MS + 4000) { listenOnce(bias(config), true, fd) } ?: emptyList<String>() } else null
                 // 內建辨識先有結果就不用等到偵測出安靜
                 var g: List<String> = emptyList()
                 if (google != null) {
@@ -842,34 +841,16 @@ class AssistActivity : ComponentActivity() {
     }
 
     /**
-     * 一邊聽出來的字已經是一個不會再變的指令（打開 LINE、打給王董、播音樂…）＝可以先做，不用等 Google 判斷安靜。
-     * 要密碼／要確認的指令不算（他後面可能還要講「確定」），說內容的記行程也不算（後面可能還有話）。
-     */
-    private fun quickEnough(text: String, config: Config, learned: Map<String, String>, word: String): Boolean {
-        val rest = if (word.isNotEmpty()) Confirm.strip(text, word).first else text
-        if (rest.isBlank()) return false
-        val r = Matcher.match(listOf(rest), config, appsMemo ?: return false, learned)
-        if (r.score < Matcher.EXECUTE) return false
-        return when (val p = r.parsed) {
-            is Parsed.Run -> p.command.protection == Protection.NONE
-            is Parsed.Call, is Parsed.Open, is Parsed.Media -> true
-            is Parsed.Navigate -> p.place != null
-            is Parsed.Schedule -> p.detail.isEmpty() && p.calendar.isNotEmpty()
-            else -> false
-        }
-    }
-
-    /**
      * 聽一句。timeoutMs 到了但人正講到一半（引擎已經聽到人聲）不砍掉，再給它講完（最多 8 秒）——
      * 以前在這裡把講到一半的密碼切掉，結果一直說「沒聽到」。
      * endWord＝確認詞：一邊聽一邊看，句尾出現確認詞就馬上收工，不用等引擎判斷安靜（省一兩秒）。
      */
-    private suspend fun listen(biasStrings: List<String>, showHeard: Boolean, timeoutMs: Long = LISTEN_TIMEOUT_MS, endWord: String = "", quick: ((String) -> Boolean)? = null): List<String> {
+    private suspend fun listen(biasStrings: List<String>, showHeard: Boolean, timeoutMs: Long = LISTEN_TIMEOUT_MS, endWord: String = ""): List<String> {
         afterAck()
         scriptedAnswers.removeFirstOrNull()?.let { return if (it.isBlank()) emptyList() else listOf(it) }
         speechBegan = false
         val result = coroutineScope {
-            val job = async { listenOnce(biasStrings, showHeard, endWord = endWord, quick = quick) }
+            val job = async { listenOnce(biasStrings, showHeard, endWord = endWord) }
             val r = withTimeoutOrNull(timeoutMs) { job.await() }
                 ?: if (speechBegan) withTimeoutOrNull(8_000) { job.await() } else null
             job.cancel()
@@ -890,13 +871,12 @@ class AssistActivity : ComponentActivity() {
         showHeard: Boolean,
         audio: ParcelFileDescriptor? = null,
         endWord: String = "",
-        quick: ((String) -> Boolean)? = null,
     ): List<String> =
         suspendCancellableCoroutine { cont ->
-            // 不全靠 Google 判斷「講完了」：它常常要等一段安靜、拿到最後結果又再慢一拍
             val timer = android.os.Handler(mainLooper)
             var lastPartial = ""
             var endAt = 0L
+            var wordPartial = ""   // 句尾聽到確認詞的那一句（已請 Google 收尾，等它的最後結果）
             val startAt = System.currentTimeMillis()
             fun done(list: List<String>, why: String = "") {
                 if (!cont.isActive) return
@@ -926,10 +906,7 @@ class AssistActivity : ComponentActivity() {
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {
                     if (mode == Mode.LISTENING) mode = Mode.WORKING
-                    endAt = System.currentTimeMillis()
-                    timer.postDelayed({
-                        if (lastPartial.isNotBlank()) done(listOf(lastPartial), "⏱ 講完 ${FINAL_WAIT_MS}ms 還沒等到最後結果，先用聽到的")
-                    }, FINAL_WAIT_MS)
+                    if (endAt == 0L) endAt = System.currentTimeMillis()
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
 
@@ -937,27 +914,25 @@ class AssistActivity : ComponentActivity() {
                     val p = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() } ?: return
                     if (showHeard) heardText = Spoken.redact(p, redactSecret)
                     lastPartial = p
-                    // 句尾已經說了確認詞＝講完了：馬上用這句，不等引擎判斷安靜
-                    if (endWord.isNotEmpty() && Confirm.endsWithWord(p, endWord)) {
-                        done(listOf(p), "句尾聽到確認詞，馬上處理（⏱ 開始聽後 ${System.currentTimeMillis() - startAt}ms）")
-                        return
-                    }
-                    // 字停住一下、而且已經是一個確定的指令：先做
-                    if (quick != null) {
-                        timer.removeCallbacksAndMessages(STABLE_TOKEN)
-                        timer.postAtTime({
-                            if (lastPartial == p && runCatching { quick(p) }.getOrDefault(false)) {
-                                done(listOf(p), "⏱ 指令已經聽清楚，不等 Google 判斷安靜（開始聽後 ${System.currentTimeMillis() - startAt}ms）")
-                            }
-                        }, STABLE_TOKEN, android.os.SystemClock.uptimeMillis() + STABLE_MS)
+                    // 句尾已經說了確認詞＝講完了：請 Google 馬上收尾、給「最後結果」（準、而且有多個候選），
+                    // 不用等它自己判斷安靜。不直接拿這句一邊聽的字來用。
+                    if (endWord.isNotEmpty() && wordPartial.isEmpty() && Confirm.endsWithWord(p, endWord)) {
+                        wordPartial = p
+                        endAt = System.currentTimeMillis()
+                        Store.log(this@AssistActivity, "句尾聽到確認詞，請 Google 收尾（⏱ 開始聽後 ${endAt - startAt}ms）")
+                        runCatching { sr.stopListening() }
+                        // 萬一最後結果一直不來，才退回用這句
+                        timer.postDelayed({ done(listOf(wordPartial), "⏱ 收尾 ${FINAL_AFTER_STOP_MS}ms 還沒等到最後結果，用聽到的") }, FINAL_AFTER_STOP_MS)
                     }
                 }
 
                 override fun onResults(results: Bundle?) {
                     val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.filter { it.isNotBlank() }.orEmpty()
-                    done(list.ifEmpty { listOfNotNull(lastPartial.ifBlank { null }) },
-                        if (endAt > 0) "⏱ 講完到 Google 給結果 ${System.currentTimeMillis() - endAt}ms" else "")
+                    // 確認詞是保護鐵門的關鍵：最後結果裡萬一把「確定」吃掉了，把有確認詞的那句排在最後備用
+                    val keepWord = wordPartial.isNotEmpty() && list.none { Confirm.strip(it, endWord).second }
+                    done((if (keepWord) list + wordPartial else list).ifEmpty { listOfNotNull(lastPartial.ifBlank { null }) },
+                        if (endAt > 0) "⏱ 講完到 Google 給結果 ${System.currentTimeMillis() - endAt}ms（${list.size} 個候選）" else "")
                 }
 
                 override fun onError(error: Int) {
