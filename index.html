@@ -279,7 +279,7 @@
 <!-- ══ APP ══ -->
 <div id="app" class="hidden">
   <div id="topbar">
-    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.26</span></div>
+    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.27</span></div>
     <div style="display:flex;align-items:center;gap:10px">
       <span id="tb-user" style="font-size:13px;opacity:.9"></span>
       <button class="btn-logout" onclick="logout()">登出</button>
@@ -2254,6 +2254,28 @@ function healthInsuranceEE(salary, dependents) {
 // ─── 勞基法薪資計算 ───────────────────────────────────────────────────────────
 
 // 加班費倍率：平日 前2hr×1.34、3hr起×1.67；休息日(週六/日) 2-8hr×1.67、超過×2.67
+// ⚖️ 國定假日／週日（例假）出勤新制（Jason 2026-12-18 選丙＝照勞基法 §39／§40；2027/01/01 起，與 bot lib/attCalc.js ATT_HOL_LAW_FROM 同規則）
+//    正常工時內做多做少一律加發一日工資；超過正常工時的部分（扣打卡跨到的午休）照 §24 平日加班倍率。之前的日子照舊＝時數 × 時薪。
+const HOL_LAW_FROM = '2027/01/01';
+function holDayPay(ds, dayRecs, sh, hrly) {
+  if (ds < HOL_LAW_FROM) return { law: false, pay: dayRecs.reduce((t, r) => t + Math.round((parseFloat(r.hours) || 0) * hrly), 0) };
+  const shH = sh ? sh.hours : 8, ls = sh ? toMin(sh.am[1]) : 0, le = sh ? toMin(sh.pm[0]) : 0;
+  let wh = 0;
+  dayRecs.forEach(r => {
+    let h = parseFloat(r.hours) || 0;
+    if (sh && r.start_time && r.end_time) { const a = toMin(r.start_time); let b = toMin(r.end_time); if (b < a) b += 1440; const lunch = Math.max(0, Math.min(b, le) - Math.max(a, ls)); h = Math.min(h, (b - a - lunch) / 60); }
+    wh += Math.max(0, h);
+  });
+  const workH = Math.round(wh * 100) / 100;
+  if (workH <= 0) return { law: true, pay: 0, workH: 0, overH: 0 };
+  const overH = Math.round(Math.max(0, workH - shH) * 100) / 100;
+  const day = Math.round(shH * hrly), ov = Math.round(calcOtPayByHours(overH, hrly, false));
+  return { law: true, pay: day + ov, day, ov, workH, overH };
+}
+function holidayBonusLocal(wr, sh, hrly, isDoublePay) {
+  const by = {}; wr.filter(r => isDoublePay(r.date)).forEach(r => (by[r.date] = by[r.date] || []).push(r));
+  return Object.keys(by).reduce((t, d) => t + holDayPay(d, by[d], sh, hrly).pay, 0);
+}
 function calcOtPayByHours(h, rate, isWeekend) {
   let mult;
   if (isWeekend) {
@@ -2736,9 +2758,7 @@ async function viewReport() {
       // 國定假日 + 週日例假 出勤加倍：僅正職加發一日工資（時數×時薪）。工讀生已分平日/假日時薪不重複加
       const hrly = isFull ? hourlyPayOf(w, ym) : 0;   // 給付端基準含全勤基數（2026/08/28）
       const isDoublePay = ds => holidaySet.has(ds) || new Date(ds.replace(/\//g, '-')).getDay() === 0;
-      const holidayBonus = _apiS ? _apiS.holidayBonus : (isFull
-        ? wr.filter(r => isDoublePay(r.date)).reduce((s, r) => s + Math.round((parseFloat(r.hours) || 0) * hrly), 0)
-        : 0);
+      const holidayBonus = _apiS ? _apiS.holidayBonus : (isFull ? holidayBonusLocal(wr, sh, hrly, isDoublePay) : 0);   // v11.27：2027/01/01 起照新制（加發一日＋超時加班費）
       // 全勤獎金：2026/07 起計入 net（2026/08/10 拍板提前）（工資性質）。API 優先，離線用本地估算（bot lib/attCalc.js:243-255 同規則）
       const attendBonus = _apiS ? (_apiS.attendBonus || 0)
         : calcAttendBonusLocal(w, isFull, ym, appr, absent, teTotM, shHours, specialSet, makeupSet);
@@ -2874,7 +2894,8 @@ function buildEmpDetailRows(w) {
       const isWknd = [0, 6].includes(dow) || (holidaySet && holidaySet.has(ds));
       dayOt.forEach(o => { if (o.hours) addPay += Math.round(calcOtPayByHours(parseFloat(o.hours) || 0, hourlyPayOf(w, ym), isWknd)); });
       const dayRawH = dayRecs.reduce((s, r) => s + (parseFloat(r.hours) || 0), 0);
-      if (isFull && dayRecs.length && (holidaySet.has(ds) || dow === 0)) addPay += Math.round(dayRawH * hourlyPayOf(w, ym));
+      if (isFull && dayRecs.length && (holidaySet.has(ds) || dow === 0)) addPay += holDayPay(ds, dayRecs, CONFIG.SHIFTS[w.shift], hourlyPayOf(w, ym)).pay;   // v11.27 新制（2027 起加發一日）；dayRawH 保留給舊行為對照
+      void dayRawH;
       dayLv.forEach(l => dedPay += oneLeaveDeduct(l, hourly));
       if (isDisasterAbsent) dedPay += Math.round(w.monthly_salary / 30);
     }
@@ -2887,6 +2908,8 @@ function buildEmpDetailRows(w) {
     if (_pbd && (_pbd.cpH || 0) > 0) memo = `加班 ${_pbd.otH}h 已換補休 ${_pbd.cpH}h（不另計加班費）`;
     else if (dayOt.length && _pbd && !(_pbd.ot > 0) && !(_pbd.otH > 0)) memo = '加班時段與實際打卡無交集，未計加班費';
     else if (dayOt.length && _pbd && (_pbd.otH || 0) > 0 && (_pbd.otH || 0) < dayOt.reduce((a, o) => a + (parseFloat(o.hours) || 0), 0)) memo = `加班依實際在場計 ${_pbd.otH}h（申請時數未做滿）`;
+    // ⚖️ v11.27 新制假日（2027 起）：寫「做幾小時 → 加發一日＋超時加班費」，員工看得懂為什麼做半天也拿一天
+    if (_pbd && _pbd.holWH > 0) { const hTxt = `${(holidaySet && holidaySet.has(ds)) ? '國定假日' : '週日'}有來上班 ${_pbd.holWH}h：加發一日工資${_pbd.holOvH > 0 ? `＋超過的 ${_pbd.holOvH}h 照加班費` : '（不滿一天也發一天）'} ＝ ＋$${Math.round(_pbd.hol || 0).toLocaleString()}`; memo = memo ? memo + '；' + hTxt : hTxt; }
     // 🌀 颱風／天災停班日：有來沒來都要看得出是颱風假，金額寫成算式（Jason 2026-11-09；用「不計薪」不用「扣」）
     const isTyphoon = !!(spc && /颱風|天災/.test(spc.type || '') && isFull);
     if (isTyphoon) {
@@ -3240,7 +3263,7 @@ function showReportDetail(email) {
   const hrly = isFull ? hourlyPayOf(w, ym) : 0;   // 給付端基準含全勤基數（2026/08/28）
   const isDoublePay = ds => (holidaySet && holidaySet.has(ds)) || new Date(ds.replace(/\//g, '-')).getDay() === 0;
   const holidayRows = isFull ? wr.filter(r => isDoublePay(r.date)) : [];
-  const holidayBonus = _apiS ? _apiS.holidayBonus : holidayRows.reduce((s, r) => s + Math.round((parseFloat(r.hours) || 0) * hrly), 0);
+  const holidayBonus = _apiS ? _apiS.holidayBonus : holidayBonusLocal(holidayRows, sh, hrly, () => true);   // v11.27 新制同上
   const otPay = _apiS ? _apiS.otPay : od.totalPay;
   // 全勤獎金：2026/07 起計入 net（2026/08/10 拍板提前）（與月報卡片同一規則，離線估算見 calcAttendBonusLocal）
   const attendBonus = _apiS ? (_apiS.attendBonus || 0)
@@ -3431,7 +3454,7 @@ function showReportDetail(email) {
     ${isFull && ((_apiS && _apiS.sickUsedDisp != null) || (_API_ANNUAL && _API_ANNUAL[String(w.email || '').toLowerCase()])) ? (() => { const s2 = (_apiS && _apiS.sickUsedDisp != null) ? { sickUsedDisp: _apiS.sickUsedDisp, persUsedDisp: _apiS.persUsedDisp } : _API_ANNUAL[String(w.email || '').toLowerCase()]; return `<div class="rd-sec"><div class="rd-title">🤒 病假/事假（查詢月所屬年累積）</div><div class="rd-row">病假已用 <b>${s2.sickUsedDisp || '0天'}</b>　事假已用 <b>${s2.persUsedDisp || '0天'}</b></div></div>`; })() : ''}
     ${leaveDetailHtml}
     ${isFull && showPay ? `<div class="rd-sec"><div class="rd-title">🏥 勞健保自付（投保級距 $${insuranceGrade(w.monthly_salary).toLocaleString()}）</div><div class="rd-row">勞保 $${laborIns}　健保 $${healthIns}${w.dependents ? `（含 ${w.dependents} 眷口）` : '（本人）'}</div></div>` : ''}
-    ${holidayRows.length ? section('🎌 國定假日/例假出勤加倍', holidayRows.map(r => { const tag = holidaySet.has(r.date) ? '國定假日' : '週日例假'; return `${addDay(r.date)} ${tag}　${r.start_time}–${r.end_time}${showPay ? `　加給 $${Math.round((parseFloat(r.hours)||0)*hrly)}` : ''}`; }), '') : ''}
+    ${holidayRows.length ? section('🎌 國定假日/例假出勤', [...new Set(holidayRows.map(r => r.date))].sort().map(d => { const rs = holidayRows.filter(r => r.date === d), tag = holidaySet.has(d) ? '國定假日' : '週日例假', p = _apiS && _apiS.payByDate && _apiS.payByDate[d], loc = holDayPay(d, rs, sh, hrly), amt = p ? Math.round(p.hol || 0) : loc.pay, lawTxt = d >= HOL_LAW_FROM ? `（${(p ? p.holWH : loc.workH) || 0}h，加發一日${((p ? p.holOvH : loc.overH) || 0) > 0 ? '＋超時加班費' : ''}）` : ''; return `${addDay(d)} ${tag}　${rs.map(r => `${r.start_time}–${r.end_time}`).join('、')}${showPay ? `　加給 $${amt.toLocaleString()}${lawTxt}` : ''}`; }), '') : ''}
     ${isFull && _apiS && showPay ? `<div class="rd-sec" style="background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;padding:8px 10px"><div class="rd-title">🧾 離職結算試算（以今日離職計）</div><div class="rd-row">本月應發 <b>$${net.toLocaleString()}</b>　＋　未休特休折發 <b>$${(_apiS.annualCashout || 0).toLocaleString()}</b>（剩 ${_apiS.annualRemainYr || 0} 天）</div><div class="rd-row" style="font-weight:700">合計應付 $${(net + (_apiS.annualCashout || 0)).toLocaleString()}</div><div class="rd-row" style="font-size:11px;color:#999">※ 補休依月結制已併入當月薪資折發；離職結算請於最後工作日當天試算最準。</div></div>` : ''}
     ${empCostHtml}
     ${showPay ? (() => {   // 已鎖薪 → 與卡片一致顯示鎖定當時的定版值（不可與卡片打架）
