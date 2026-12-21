@@ -261,7 +261,19 @@
     .err-box{background:#fce8e6;color:#c62828;padding:12px 16px;border-radius:10px;margin-bottom:12px;font-size:14px}
     .hidden{display:none!important}
     #toast{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);padding:12px 24px;border-radius:12px;font-size:14px;font-weight:500;z-index:9999;box-shadow:0 4px 20px rgba(0,0,0,.15);color:#fff;transition:opacity .3s;white-space:nowrap}
-  </style>
+  .unpaid-box{background:#fff;border:2px solid #c62828;border-radius:12px;padding:10px 12px;margin:0 0 12px}
+.ub-title{font-weight:700;font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+.ub-me{font-size:11px;font-weight:400;color:#fff;background:#c62828;border-radius:6px;padding:1px 6px}
+.ub-total{margin-left:auto;color:#c62828}
+.ub-row{border-top:1px solid #eee;padding:8px 0}
+.ub-who{display:flex;align-items:baseline;gap:6px}
+.ub-type{font-size:12px;color:#888}
+.ub-amt{margin-left:auto;font-weight:700;color:#c62828;font-size:16px}
+.ub-sub{font-size:12px;color:#666;margin-top:2px}
+.ub-chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin-top:6px}
+.ub-chip{font:inherit;font-size:13px;border:1px solid #c62828;background:#fff5f5;color:#c62828;border-radius:8px;padding:6px 4px;cursor:pointer}
+.ub-chip.ub-warn{grid-column:1/-1;border-color:#e65100;color:#e65100;background:#fff8e1}
+</style>
 </head>
 <body>
 
@@ -279,7 +291,7 @@
 <!-- ══ APP ══ -->
 <div id="app" class="hidden">
   <div id="topbar">
-    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.27</span></div>
+    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.28</span></div>
     <div style="display:flex;align-items:center;gap:10px">
       <span id="tb-user" style="font-size:13px;opacity:.9"></span>
       <button class="btn-logout" onclick="logout()">登出</button>
@@ -1321,7 +1333,7 @@ async function loadMyKPI() {
         <span class="kpi-light ${kpi.light}">${LIGHT_EMOJI[kpi.light]} 本月${kpi.lightLabel}</span>
       </div>
       ${ab.pending.length ? `<div class="rpt-warn">${ab.pending.map(p => `${addDay(p.ds).slice(5)} 缺席待補單（剩 ${String(p.hoursLeft).padStart(2,'0')}hr），超過 30hr 未補計曠職`).join('<br>')}</div>` : ''}
-      ${teamLifeHtml(teamUrgent)}`;
+`;   // v11.28 團隊獎金取消，愛心橫條拿掉
   } catch (e) { /* KPI 載入失敗不影響打卡 */ }
 }
 
@@ -2512,7 +2524,60 @@ function calcAttendanceKPI(p) {
   return { light, lightLabel, health, hColor };
 }
 
-// 團隊生命值：每月滿 3 顆愛心，每筆臨時請假 −1，三次(0顆)就沒團隊獎金；匿名不點名
+// 💰 還沒發的薪水（v11.28，Jason 2026-12-21「到目前為止還沒有發薪水的有誰，在最上面，只有我看得到」）
+//    時薪工／承攬＝打卡有金額、還沒按「現金結清」的段（所有月份）；正職＝已過完的月份還沒鎖定薪資。測試號／管理者不算。
+const BOSS_EMAIL = 'covernself@gmail.com';
+function isBoss() { return !!ME && String(ME.email || '').toLowerCase() === BOSS_EMAIL; }
+async function fillUnpaidPanel() {
+  let html;
+  try { html = await unpaidPanelHtml(); }
+  catch (e) { html = `<div class="unpaid-box"><div class="ub-title">💰 還沒發的薪水 <span class="ub-me">只有你看得到</span></div><div class="ub-row" style="color:#c62828">讀不到資料：${String(e.message || e).replace(/[<>&]/g, '')}，重新整理再試一次</div></div>`; }
+  const slot = document.getElementById('unpaid-slot'); if (slot) slot.innerHTML = html;
+}
+async function unpaidPanelHtml() {
+  const F = CONFIG.FID.R, P = CONFIG.FID.P;
+  const [all, locks, workers] = await Promise.all([cached('recsAll|unpaid', 45000, () => ragicGet(CONFIG.SHEETS.RECORDS)), cached('payAll|unpaid', 45000, () => ragicGet(CONFIG.SHEETS.PAYROLL)), WORKERS && WORKERS.length ? WORKERS : getAllWorkers()]);
+  const wBy = {}; workers.forEach(w => wBy[String(w.email || '').toLowerCase()] = w);
+  const esc = x => String(x == null ? '' : x).replace(/[<>&"']/g, '');
+  const SKIP = ['正式員工', '管理者', '測試號'];
+  const per = {};
+  all.forEach(r => {
+    if (r[F.rec_status] === 'cancelled' || r[F.rec_status] === 'deleted' || !r[F.end_time]) return;
+    const amt = Number(r[F.subtotal]) || 0; if (amt <= 0 || String(r[F.cash_settle] || '').trim()) return;
+    const em = String(r[F.email] || '').toLowerCase(), w = wBy[em];
+    if (w && SKIP.includes(w.emp_type)) return;
+    const d = String(r[F.date] || ''), ym = d.slice(0, 7);
+    const p = per[em] || (per[em] = { email: em, name: (w && w.name) || r[F.name] || em, type: (w && w.emp_type) || '', sum: 0, n: 0, first: d, months: {} });
+    p.sum += amt; p.n++; if (d < p.first) p.first = d; p.months[ym] = (p.months[ym] || 0) + amt;
+  });
+  const list = Object.values(per).sort((a, b) => b.sum - a.sum);
+  const total = list.reduce((t, p) => t + p.sum, 0);
+  const now = new Date(), curYm = `${now.getFullYear()}/${pad(now.getMonth() + 1)}`;
+  const dayN = d => Math.floor((now - new Date(String(d).replace(/\//g, '-') + 'T00:00:00')) / 86400000);
+  const rows = list.map(p => {
+    const old = dayN(p.first), chips = Object.keys(p.months).sort().map(ym => `<button class="ub-chip" onclick="goUnpaid('${ym}','${esc(p.email)}')">${Number(ym.slice(5))}月 $${Math.round(p.months[ym]).toLocaleString()}</button>`).join('');
+    return `<div class="ub-row"><div class="ub-who"><b>${esc(p.name)}</b> <span class="ub-type">${esc(p.type)}</span><span class="ub-amt">$${Math.round(p.sum).toLocaleString()}</span></div><div class="ub-sub">${p.n} 段，最早 ${esc(p.first.slice(5))}${old > 30 ? `<b style="color:#c62828">（已超過 ${old} 天）</b>` : ''}　點月份到那個月按「💵 現金結清」</div><div class="ub-chips">${chips}</div></div>`;
+  }).join('');
+  // 正職：已過完的月份還沒鎖定薪資（系統 2026/06 起有資料）
+  const fullEm = workers.filter(w => w.emp_type === '正式員工' && w.active !== '0').map(w => String(w.email || '').toLowerCase());
+  const lockedYm = {}; locks.forEach(r => { const ym = String(r[P.ym] || ''), em = String(r[P.email] || '').toLowerCase(); (lockedYm[ym] = lockedYm[ym] || new Set()).add(em); });
+  const miss = [];
+  for (let y = 2026, m = 6; `${y}/${pad(m)}` < curYm; m === 12 ? (y++, m = 1) : m++) { const ym = `${y}/${pad(m)}`, got = lockedYm[ym] || new Set(); const no = fullEm.filter(e => !got.has(e)).map(e => (wBy[e] && wBy[e].name) || e); if (no.length) miss.push({ ym, no }); }
+  const fullTxt = miss.length
+    ? miss.map(x => `<button class="ub-chip ub-warn" onclick="goUnpaid('${x.ym}','')">${x.ym} 還沒鎖定：${x.no.map(esc).join('、')}</button>`).join('')
+    : `<span style="color:#0a6b0a">✅ 正職到上個月的薪資都已鎖定（這個月 ${Number(curYm.slice(5))} 月還沒過完）</span>`;
+  return `<div class="unpaid-box">
+    <div class="ub-title">💰 還沒發的薪水 <span class="ub-me">只有你看得到</span><span class="ub-total">${list.length ? `時薪／承攬共 $${Math.round(total).toLocaleString()}` : '時薪／承攬都發完了'}</span></div>
+    ${rows || '<div class="ub-row" style="color:#0a6b0a">✅ 工讀、承攬目前沒有沒結清的錢</div>'}
+    <div class="ub-row"><div class="ub-who"><b>正職</b></div><div class="ub-chips">${fullTxt}</div><div class="ub-sub">正職看「鎖定」：鎖定＝薪資定版，不代表已經匯款</div></div>
+  </div>`;
+}
+async function goUnpaid(ym, email) {
+  CUR_YEAR = Number(ym.slice(0, 4)); CUR_MONTH = Number(ym.slice(5, 7)) - 1;
+  await viewReport();
+  if (email) showReportDetail(email);
+}
+// 團隊生命值：每月滿 3 顆愛心，每筆臨時請假 −1，三次(0顆)就沒團隊獎金；匿名不點名（v11.28 已取消、畫面不再顯示，函式保留不呼叫）
 function teamLifeHtml(urgentCount) {
   const lost = Math.min(3, urgentCount);
   const remain = 3 - lost;
@@ -2533,12 +2598,6 @@ function showKpiInfo() {
       <div class="rd-row">🟡 留意：漏打卡 1~2 次 或 有遲到（未達 15 分）</div>
       <div class="rd-row">🔴 非全勤（任一）：曠職、漏打卡 ≥3 次、遲到累積 ≥15 分、請事假</div>
       <div class="rd-row" style="color:#137333;margin-top:4px">病假<b>依比例</b>扣減當月全勤獎金（勞基法：全勤獎金＝基數×(應出勤天−病假天)÷應出勤天，非不影響）；特休不影響</div>
-    </div>
-    <div class="rd-sec"><div class="rd-title">❤️ 團隊生命值</div>
-      <div class="rd-row">每月 ❤️❤️❤️ 三顆愛心</div>
-      <div class="rd-row">每發生一次<b>臨時請假</b>（申請距請假未滿 72hr），全隊 −1 顆</div>
-      <div class="rd-row">滿三次臨時請假（愛心歸零）→ 全隊本月<b>無團隊獎金</b></div>
-      <div class="rd-row" style="color:#999;margin-top:4px">匿名計算，不公布是誰，避免對立；漏打卡屬個人行為不影響團隊</div>
     </div>
     <div class="rd-sec"><div class="rd-title">📌 名詞定義</div>
       <div class="rd-row"><b>曠職</b>：應上班卻沒打卡、沒請假；缺席後給 <b>30hr 補單緩衝</b>，期間顯示「待補單」提醒，超過 30hr 仍未補請假才確定計曠職（−30）</div>
@@ -2655,8 +2714,9 @@ async function viewReport() {
     let h = `<div class="view">${monthNav(true)}`;
     const actives = WORKERS.filter(w => w.active !== '0' && w.emp_type !== '管理者' && w.emp_type !== '測試號' && deptAllowed(w.email));  // deptmgr 只列轄下成員+自己
     if (!actives.length) { setView(h + '<p style="color:#999;text-align:center">無在職員工</p></div>'); return; }
-    const teamUrgent = leaves.filter(l => l.status === 'approved' && (l.start_date || '').startsWith(ym) && isUrgentLeave(l)).length;  // 全隊本月臨時請假數
-    h += teamLifeHtml(teamUrgent);  // 團隊生命值（全員臨時請假總數，3 次歸零）
+    // v11.28 Jason 2026-12-21：團隊獎金取消（避免犯法），愛心橫條拿掉。改放「還沒發的薪水」，只有老闆本人看得到（畫面先出，金額隨後補上）
+    if (isBoss()) h += '<div id="unpaid-slot"><div class="unpaid-box"><div class="ub-title">💰 還沒發的薪水 <span class="ub-me">只有你看得到</span></div><div class="ub-row" style="color:#888">計算中…</div></div></div>';
+    if (isBoss()) fillUnpaidPanel();   // 不等它：資料讀完才填進上面的位置
     if (showPay) {   // deptmgr 隱藏:鎖薪/匯出/工資清冊/兩顆對照 按鈕
     h += `<div class="lock-bar">${isLocked
       ? `<div class="lock-note"><span class="lock-on">🔒 ${ym} 薪資已鎖定（${(payrollLocks[0].locked_at||'').slice(0,16)}）</span><div style="font-size:11.5px;color:#0a6b0a;margin-top:4px">✅ 以下薪資數字＝鎖定當時的定版值（與實發一致）。若鎖定後有補核准的單據，會在該員工卡片標示重算差額。</div></div>` : ''}
