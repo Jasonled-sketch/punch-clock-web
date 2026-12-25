@@ -715,11 +715,13 @@ async function loadPayConfirm(year, month) {
 }
 // 📨 發薪資單（會計用網頁版；與 LINE 指令「發薪資單」同一份後端核心）：先 dry 拿人數確認、再真發（v11.8）
 async function sendPayslips() {
+  if (payMonthBlock(CUR_YEAR, CUR_MONTH + 1)) { showMonthNotOver(CUR_YEAR, CUR_MONTH + 1, '發薪資單'); return; }
   const ym = CUR_YEAR + '/' + String(CUR_MONTH + 1).padStart(2, '0');
   try {
     toast('查詢中…', 'green');
     const q = 'y=' + CUR_YEAR + '&m=' + (CUR_MONTH + 1) + '&email=' + encodeURIComponent(ME.email);
     const d = await (await authedFetch(CONFIG.WORKER_URL + '/calc/payslip-send?' + q + '&dry=1', { method: 'POST' })).json();
+    if (d.notOver) { showMonthNotOver(CUR_YEAR, CUR_MONTH + 1, '發薪資單', d.reason); return; }   // 主機說還沒過完（這台電腦時鐘不準）
     if (!d.ok) { toast('無法發送：' + (d.reason || '請稍後再試'), 'red'); return; }
     if (!confirm('📨 將發送 ' + ym + ' 薪資單到 ' + d.bound + ' 位員工的 LINE' + (d.unbound ? '（另 ' + d.unbound + ' 位未綁定 LINE 收不到）' : '') + '。\n\n卡片底部有「✅核對無誤／❌我有異議」按鈕，發完請提醒員工點選。\n\n確定發送？')) return;
     toast('發送中…請稍候', 'green');
@@ -746,6 +748,7 @@ async function loadApiSalary(year, month) {
     if (!res.ok || !data.ok || !Array.isArray(data.list)) return null;
     const m = {};
     data.list.forEach(x => { m[String(x.email || '').toLowerCase()] = x; });
+    Object.defineProperty(m, '_monthOver', { value: data.monthOver });   // 主機說這個月過完沒（不列入員工清單）
     return m;
   } catch (e) { return null; }
 }
@@ -1133,6 +1136,32 @@ let MY_WORKER = null;
 let CUR_TAB = '';
 let CUR_YEAR = new Date().getFullYear();
 let CUR_MONTH = new Date().getMonth(); // 0-indexed
+
+// ── 月份還沒過完，不能鎖定薪資、不能發薪資單（2026/12/25；跟機器人 lib/payMonth.js 同一套規則，要改兩邊一起改）──
+//    1 月初一打開月報就是「1 月」，沒切月份就按，會把還沒過完的月份當整月鎖住、發出去。一律看台灣時間。
+function twToday() { const d = new Date(Date.now() + 8 * 3600 * 1000); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() }; }
+function payMonthBlock(y, m, serverOver) {   // 還沒過完＝true。serverOver＝機器人主機說的（這台電腦時鐘不準時以它為準；舊版機器人沒有這個值就只看這台）
+  const t = twToday();
+  return serverOver === false || y * 12 + m >= t.y * 12 + t.m;
+}
+function setPrevMonth() { const t = twToday(); CUR_YEAR = t.m === 1 ? t.y - 1 : t.y; CUR_MONTH = t.m === 1 ? 11 : t.m - 2; }
+function showMonthNotOver(y, m, what, reason) {
+  const t = twToday(), py = t.m === 1 ? t.y - 1 : t.y, pm = t.m === 1 ? 12 : t.m - 1;
+  openModal(`<div class="modal-title">🕐 ${y} 年 ${m} 月還沒過完</div>
+    <p style="font-size:15px;line-height:1.7;margin:0">${what}要等整個月過完，${m === 12 ? y + 1 : y}/${pad(m === 12 ? 1 : m + 1)}/01 起才可以按。${reason ? '' : `今天是 ${t.m}/${t.d}。`}<br>這次沒有鎖定，也沒有發出去。</p>
+    <div class="modal-actions" style="flex-direction:column">
+      <button class="btn btn-blue" onclick="closeModal();goPrevMonth()">改看上個月（${py} 年 ${pm} 月）</button>
+      <button class="btn btn-grey" onclick="closeModal()">知道了</button>
+    </div>`, true);
+}
+function goPrevMonth() { setPrevMonth(); _AUTO_PREV = false; viewReport(); }
+// 每月 1～10 號打開月報＝先看上個月（要發薪的月份）；換到別的分頁再換回本月。自己按過 ‹ › 就照他選的
+let _AUTO_PREV = false;
+function tabDefaultMonth(tab) {
+  const t = twToday();
+  if (tab === 'report') { if (t.d <= 10 && CUR_YEAR === t.y && CUR_MONTH === t.m - 1) { setPrevMonth(); _AUTO_PREV = true; } }
+  else if (_AUTO_PREV) { CUR_YEAR = t.y; CUR_MONTH = t.m - 1; _AUTO_PREV = false; }
+}
 let TIMER_IV = null;
 let _MD = {}; // modal data store
 
@@ -1255,6 +1284,7 @@ function tab(id, label) {
 
 function switchTab(t) {
   CUR_TAB = t;
+  tabDefaultMonth(t);
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   document.getElementById('tab-' + t)?.classList.add('active');
   clearInterval(TIMER_IV);
@@ -2033,6 +2063,7 @@ async function getIncompleteRecs(year, month) {
 }
 
 function chgAMonth(d) {
+  _AUTO_PREV = false;
   CUR_MONTH += d;
   if (CUR_MONTH < 0) { CUR_MONTH = 11; CUR_YEAR--; }
   if (CUR_MONTH > 11) { CUR_MONTH = 0; CUR_YEAR++; }
@@ -2573,7 +2604,7 @@ async function unpaidPanelHtml() {
   </div>`;
 }
 async function goUnpaid(ym, email) {
-  CUR_YEAR = Number(ym.slice(0, 4)); CUR_MONTH = Number(ym.slice(5, 7)) - 1;
+  CUR_YEAR = Number(ym.slice(0, 4)); CUR_MONTH = Number(ym.slice(5, 7)) - 1; _AUTO_PREV = false;
   await viewReport();
   if (email) showReportDetail(email);
 }
@@ -2655,6 +2686,8 @@ function snapExtraTxt(s) {
 
 async function lockPayroll(relock) {
   if (!_RPT || !_RPT.payrollRows.length) { toast('無資料可鎖定', 'red'); return; }
+  const srvOver = _API_SALARY ? _API_SALARY._monthOver : undefined;
+  if (payMonthBlock(_RPT.year, _RPT.month, srvOver)) { showMonthNotOver(_RPT.year, _RPT.month, '鎖定薪資', srvOver === false); return; }
   if (!_API_SALARY) { toast('⚠️ 薪資 API 未連線，目前顯示為離線估算值，禁止鎖薪。請稍後重新整理、確認月報無「離線估算」警示後再鎖定。', 'red'); return; }  // 防鎖到 fallback 數字
   const msg = relock
     ? `⚠️ 重新鎖定 ${_RPT.ym} 薪資？\n\n將「覆蓋」既有快照，新定版＝目前重算值（含事後補正，如全勤獎金）。\n覆蓋後舊快照不保留，發薪與清冊一律以新定版為準。`
@@ -2712,6 +2745,7 @@ async function viewReport() {
 
     const showPay = ROLE !== 'deptmgr';   // 部門主管:月報可看出勤,但隱藏一切薪資元素與薪資操作
     let h = `<div class="view">${monthNav(true)}`;
+    if (_AUTO_PREV) h += '<div style="text-align:center;font-size:13px;color:#5f6368;margin:-6px 0 10px">每月 1～10 號會先看上個月，要看這個月請按右邊的 ›</div>';
     const actives = WORKERS.filter(w => w.active !== '0' && w.emp_type !== '管理者' && w.emp_type !== '測試號' && deptAllowed(w.email));  // deptmgr 只列轄下成員+自己
     if (!actives.length) { setView(h + '<p style="color:#999;text-align:center">無在職員工</p></div>'); return; }
     // v11.28 Jason 2026-12-21：團隊獎金取消（避免犯法），愛心橫條拿掉。改放「還沒發的薪水」，只有老闆本人看得到（畫面先出，金額隨後補上）
