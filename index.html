@@ -721,7 +721,7 @@ async function sendPayslips() {
     toast('查詢中…', 'green');
     const q = 'y=' + CUR_YEAR + '&m=' + (CUR_MONTH + 1) + '&email=' + encodeURIComponent(ME.email);
     const d = await (await authedFetch(CONFIG.WORKER_URL + '/calc/payslip-send?' + q + '&dry=1', { method: 'POST' })).json();
-    if (d.notOver) { showMonthNotOver(CUR_YEAR, CUR_MONTH + 1, '發薪資單', d.reason); return; }   // 主機說還沒過完（這台電腦時鐘不準）
+    if (d.notOver) { showMonthNotOver(CUR_YEAR, CUR_MONTH + 1, '發薪資單'); return; }   // 主機說還沒過完（這台電腦時鐘不準）
     if (!d.ok) { toast('無法發送：' + (d.reason || '請稍後再試'), 'red'); return; }
     if (!confirm('📨 將發送 ' + ym + ' 薪資單到 ' + d.bound + ' 位員工的 LINE' + (d.unbound ? '（另 ' + d.unbound + ' 位未綁定 LINE 收不到）' : '') + '。\n\n卡片底部有「✅核對無誤／❌我有異議」按鈕，發完請提醒員工點選。\n\n確定發送？')) return;
     toast('發送中…請稍候', 'green');
@@ -1145,23 +1145,36 @@ function payMonthBlock(y, m, serverOver) {   // 還沒過完＝true。serverOver
   return serverOver === false || y * 12 + m >= t.y * 12 + t.m;
 }
 function setPrevMonth() { const t = twToday(); CUR_YEAR = t.m === 1 ? t.y - 1 : t.y; CUR_MONTH = t.m === 1 ? 11 : t.m - 2; }
-function showMonthNotOver(y, m, what, reason) {
-  const t = twToday(), py = t.m === 1 ? t.y - 1 : t.y, pm = t.m === 1 ? 12 : t.m - 1;
+function showMonthNotOver(y, m, what) {
+  const t = twToday();
+  if (y * 12 + m < t.y * 12 + t.m) {   // 這台電腦說過完了、主機說還沒：畫面是跨過月底前讀的，或這台日期不準
+    openModal(`<div class="modal-title">🔄 請重新讀取一次</div>
+    <p style="font-size:15px;line-height:1.7;margin:0">畫面上 ${y} 年 ${m} 月的資料是月底前讀的，要重新讀取才能${what}。<br>重新讀取後還是這樣，請看這台電腦的日期對不對。</p>
+    <div class="modal-actions" style="flex-direction:column">
+      <button class="btn btn-blue" onclick="closeModal();bustCache();viewReport()">重新讀取</button>
+      <button class="btn btn-grey" onclick="closeModal()">知道了</button>
+    </div>`, true);
+    return;
+  }
+  const py = t.m === 1 ? t.y - 1 : t.y, pm = t.m === 1 ? 12 : t.m - 1;
   openModal(`<div class="modal-title">🕐 ${y} 年 ${m} 月還沒過完</div>
-    <p style="font-size:15px;line-height:1.7;margin:0">${what}要等整個月過完，${m === 12 ? y + 1 : y}/${pad(m === 12 ? 1 : m + 1)}/01 起才可以按。${reason ? '' : `今天是 ${t.m}/${t.d}。`}<br>這次沒有鎖定，也沒有發出去。</p>
+    <p style="font-size:15px;line-height:1.7;margin:0">${what}要等整個月過完，${m === 12 ? y + 1 : y}/${pad(m === 12 ? 1 : m + 1)}/01 起才可以按。今天是 ${t.m}/${t.d}。<br>這次沒有鎖定，也沒有發出去。</p>
     <div class="modal-actions" style="flex-direction:column">
       <button class="btn btn-blue" onclick="closeModal();goPrevMonth()">改看上個月（${py} 年 ${pm} 月）</button>
       <button class="btn btn-grey" onclick="closeModal()">知道了</button>
     </div>`, true);
 }
-function goPrevMonth() { setPrevMonth(); _AUTO_PREV = false; viewReport(); }
-// 每月 1～10 號打開月報＝先看上個月（要發薪的月份）；換到別的分頁再換回本月。自己按過 ‹ › 就照他選的
-let _AUTO_PREV = false;
+function goPrevMonth() { setPrevMonth(); pickedMonth(); viewReport(); }
+// 每月 1～10 號打開月報＝先看上個月（要發薪的月份）；換到別的分頁再換回本月。在月報自己選了本月，就不再幫他跳
+let _AUTO_PREV = false, _REPORT_PICK = '';
+function pickedMonth() { _AUTO_PREV = false; if (CUR_TAB === 'report') _REPORT_PICK = CUR_YEAR + '/' + CUR_MONTH; }
 function tabDefaultMonth(tab) {
   const t = twToday();
-  if (tab === 'report') { if (t.d <= 10 && CUR_YEAR === t.y && CUR_MONTH === t.m - 1) { setPrevMonth(); _AUTO_PREV = true; } }
+  if (tab === 'report') { if (t.d <= 10 && CUR_YEAR === t.y && CUR_MONTH === t.m - 1 && _REPORT_PICK !== CUR_YEAR + '/' + CUR_MONTH) { setPrevMonth(); _AUTO_PREV = true; } }
   else if (_AUTO_PREV) { CUR_YEAR = t.y; CUR_MONTH = t.m - 1; _AUTO_PREV = false; }
 }
+// 畫面讀到一半，人已經換分頁或換月份 → 這次讀到的不要再畫（不然標題是這個月、打卡是上個月）
+function viewGuard() { const k = () => CUR_TAB + '|' + CUR_YEAR + '|' + CUR_MONTH, at = k(); return () => k() !== at; }
 let TIMER_IV = null;
 let _MD = {}; // modal data store
 
@@ -2063,10 +2076,10 @@ async function getIncompleteRecs(year, month) {
 }
 
 function chgAMonth(d) {
-  _AUTO_PREV = false;
   CUR_MONTH += d;
   if (CUR_MONTH < 0) { CUR_MONTH = 11; CUR_YEAR--; }
   if (CUR_MONTH > 11) { CUR_MONTH = 0; CUR_YEAR++; }
+  pickedMonth();
   ({ overview: viewOverview, acal: viewACal, arec: viewARec, report: viewReport })[CUR_TAB]?.();
 }
 
@@ -2225,10 +2238,12 @@ async function loadWorklogDyn() {
 }
 
 async function viewOverview() {
+  const stale = viewGuard();
   setView('<div class="loading">載入中…</div>');
   try {
     WORKERS = await getAllWorkers();
     const recs = await getAllRecs(CUR_YEAR, CUR_MONTH + 1);
+    if (stale()) return;
     let h = `<div class="view">${monthNav(true)}<div class="wk-cards">`;
     WORKERS.filter(w => w.active !== '0' && w.emp_type !== '管理者' && w.emp_type !== '測試號').forEach(w => {
       const wr = recs.filter(r => r.email === w.email);
@@ -2266,7 +2281,7 @@ async function viewOverview() {
       </div>`;
     });
     setView(h + '</div></div>');
-  } catch (e) { setView(`<div class="view"><div class="err-box">${e.message}</div></div>`); }
+  } catch (e) { if (!stale()) setView(`<div class="view"><div class="err-box">${e.message}</div></div>`); }
 }
 
 // ─── 勞健保自付額（2026 / 115 年）─────────────────────────────────────────────
@@ -2604,7 +2619,7 @@ async function unpaidPanelHtml() {
   </div>`;
 }
 async function goUnpaid(ym, email) {
-  CUR_YEAR = Number(ym.slice(0, 4)); CUR_MONTH = Number(ym.slice(5, 7)) - 1; _AUTO_PREV = false;
+  CUR_YEAR = Number(ym.slice(0, 4)); CUR_MONTH = Number(ym.slice(5, 7)) - 1; pickedMonth();
   await viewReport();
   if (email) showReportDetail(email);
 }
@@ -2685,21 +2700,22 @@ function snapExtraTxt(s) {
 }
 
 async function lockPayroll(relock) {
-  if (!_RPT || !_RPT.payrollRows.length) { toast('無資料可鎖定', 'red'); return; }
+  const rpt = _RPT;                                              // 只認按下去那一刻的月報：鎖到一半換月份，_RPT 會變成別的月份
+  if (!rpt || !rpt.payrollRows.length) { toast('無資料可鎖定', 'red'); return; }
   const srvOver = _API_SALARY ? _API_SALARY._monthOver : undefined;
-  if (payMonthBlock(_RPT.year, _RPT.month, srvOver)) { showMonthNotOver(_RPT.year, _RPT.month, '鎖定薪資', srvOver === false); return; }
+  if (payMonthBlock(rpt.year, rpt.month, srvOver)) { showMonthNotOver(rpt.year, rpt.month, '鎖定薪資'); return; }
   if (!_API_SALARY) { toast('⚠️ 薪資 API 未連線，目前顯示為離線估算值，禁止鎖薪。請稍後重新整理、確認月報無「離線估算」警示後再鎖定。', 'red'); return; }  // 防鎖到 fallback 數字
   const msg = relock
-    ? `⚠️ 重新鎖定 ${_RPT.ym} 薪資？\n\n將「覆蓋」既有快照，新定版＝目前重算值（含事後補正，如全勤獎金）。\n覆蓋後舊快照不保留，發薪與清冊一律以新定版為準。`
-    : `確定鎖定 ${_RPT.ym} 薪資？\n鎖定後該月以此快照為準，事後改打卡不影響已發薪資。`;
+    ? `⚠️ 重新鎖定 ${rpt.ym} 薪資？\n\n將「覆蓋」既有快照，新定版＝目前重算值（含事後補正，如全勤獎金）。\n覆蓋後舊快照不保留，發薪與清冊一律以新定版為準。`
+    : `確定鎖定 ${rpt.ym} 薪資？\n鎖定後該月以此快照為準，事後改打卡不影響已發薪資。`;
   if (!confirm(msg)) return;
   const F = CONFIG.FID.P;
-  const ym = _RPT.ym;
+  const ym = rpt.ym;
   const now = fmtDateTime(new Date());
   toast(relock ? '重新鎖定中…' : '鎖定中…', 'green');
   try {
     let okN = 0, skipN = 0;
-    for (const r of _RPT.payrollRows) {
+    for (const r of rpt.payrollRows) {
       if (!r.hasApi) { skipN++; continue; }                       // 個別員工缺 API 值＝離線估算 → 不寫進定版（防污染快照）
       const fields = {
         [F.email]: r.email, [F.name]: r.name, [F.ym]: ym,
@@ -2708,7 +2724,7 @@ async function lockPayroll(relock) {
         [F.annual_remain]: r.annualRemain, [F.comp_remain]: r.compRemain,
         [F.locked_at]: now, [F.locked_by]: ME.email
       };
-      const ex = (_RPT.lockMap || {})[String(r.email || '').toLowerCase()];
+      const ex = (rpt.lockMap || {})[String(r.email || '').toLowerCase()];
       if (ex && ex.ragicId) await ragicUpdate(CONFIG.SHEETS.PAYROLL, ex.ragicId, fields);   // 重鎖＝覆蓋既有列（不產生重複快照）
       else await ragicPost(CONFIG.SHEETS.PAYROLL, fields);
       okN++;
@@ -2721,6 +2737,7 @@ async function lockPayroll(relock) {
 // ─── Admin: 薪資月報 ───────────────────────────────────────────────────────────
 
 async function viewReport() {
+  const stale = viewGuard();
   setView('<div class="loading">統計中…</div>');
   try {
     // 並行載入（打卡記錄合併成一次抓取，共 5 個並行請求）
@@ -2728,6 +2745,7 @@ async function viewReport() {
       getAllWorkers(), getMonthRecsBundle(CUR_YEAR, CUR_MONTH + 1), getAllLeaves(),
       getAllOt(), getSpecialDays()
     ]);
+    if (stale()) return;
     WORKERS = workers;
     const recs = recBundle.recs;
     const incomplete = recBundle.incomplete;
@@ -2738,6 +2756,7 @@ async function viewReport() {
     const ym = `${CUR_YEAR}/${pad(CUR_MONTH + 1)}`;
     const workDays = getWorkDays(CUR_YEAR, CUR_MONTH + 1, specialDays);   // 補班六照算應出勤(勞基法)
     const payrollLocks = await getPayrollLocks(ym);
+    if (stale()) return;
     const isLocked = payrollLocks.length > 0;
     const lockMap = {}; payrollLocks.forEach(s => { lockMap[s.email] = s; });   // 已鎖薪 → 卡片/明細顯示這份定版值
     const payrollRows = [];
@@ -2765,11 +2784,13 @@ async function viewReport() {
     }
 
     // 兩支 bot API 並行（原本串著等＝時間相加；改並行後月報載入約快一半）；失敗各自回退本地算
-    [_API_ANNUAL, _API_SALARY, _PAYC] = await Promise.all([
+    const apis = await Promise.all([
       cached('api-annual', 45000, loadApiAnnual),
       cached(`api-salary|${CUR_YEAR}|${CUR_MONTH + 1}`, 45000, () => loadApiSalary(CUR_YEAR, CUR_MONTH + 1)),
       cached(`api-payc|${CUR_YEAR}|${CUR_MONTH + 1}`, 45000, () => loadPayConfirm(CUR_YEAR, CUR_MONTH + 1))
     ]);
+    if (stale()) return;
+    [_API_ANNUAL, _API_SALARY, _PAYC] = apis;
     // 🩹 快照的勞保/健保若為 0（鎖薪當時未寫入或該欄唯讀）→ 用 API 值補。保費由投保級距決定、不隨出勤變動，
     //    不補的話 snapExtra 會把這筆錢倒進「假日加給/全勤」變成負數（黃偉智 2026/08 顯示 -1,653＝勞738+健915）。
     //    補在這裡＝卡片分解式、明細 modal、工資清冊 CSV 三處一次修好。
@@ -2936,7 +2957,7 @@ async function viewReport() {
       </div>`;
     });
     setView(h + '</div>');
-  } catch (e) { setView(`<div class="view"><div class="err-box">${e.message}</div></div>`); }
+  } catch (e) { if (!stale()) setView(`<div class="view"><div class="err-box">${e.message}</div></div>`); }
 }
 
 // 匯出本月每日出勤明細 CSV（每員工每日一筆，供月結/薪資查核）
@@ -3573,10 +3594,12 @@ function showReportDetail(email) {
 // ─── Admin: Records ───────────────────────────────────────────────────────────
 
 async function viewARec() {
+  const stale = viewGuard();
   setView('<div class="loading">載入中…</div>');
   try {
     if (!WORKERS.length) WORKERS = await getAllWorkers();
     const [recs, leaves, otAll] = await Promise.all([getAllRecs(CUR_YEAR, CUR_MONTH + 1), getAllLeaves(), getAllOt()]);
+    if (stale()) return;
     _MD.arecs = recs; _MD.aleaves = leaves; _MD.aot = otAll;
 
     let h = `<div class="view">${monthNav(true)}
@@ -3589,7 +3612,7 @@ async function viewARec() {
       <div id="recs-tbl">${buildRecsTable(recs)}</div>
     </div>`;
     setView(h);
-  } catch (e) { setView(`<div class="view"><div class="err-box">${e.message}</div></div>`); }
+  } catch (e) { if (!stale()) setView(`<div class="view"><div class="err-box">${e.message}</div></div>`); }
 }
 
 function buildRecsTable(recs) {
@@ -3653,10 +3676,12 @@ async function doAdminDelRec() {
 // ─── Admin: Calendar ─────────────────────────────────────────────────────────
 
 async function viewACal() {
+  const stale = viewGuard();
   setView('<div class="loading">載入中…</div>');
   try {
     if (!WORKERS.length) WORKERS = await getAllWorkers();
     const [recs, specialDays] = await Promise.all([getAllRecs(CUR_YEAR, CUR_MONTH + 1), getSpecialDays()]);
+    if (stale()) return;
     const byDate = {};
     recs.forEach(r => { (byDate[r.date] = byDate[r.date] || []).push(r); });
     const specialByDate = {}; specialDays.forEach(s => specialByDate[s.date] = s);
@@ -3667,7 +3692,7 @@ async function viewACal() {
         const color = (WORKERS.find(w => w.email === rec.email) || {}).color || '#1a73e8';
         return `<div class="cal-ev" style="border-left-color:${color}" onclick='showAdminRecDetail(${JSON.stringify(rec)})'>${rec.name}</div>`;
       }, specialByDate)}</div>`);
-  } catch (e) { setView(`<div class="view"><div class="err-box">${e.message}</div></div>`); }
+  } catch (e) { if (!stale()) setView(`<div class="view"><div class="err-box">${e.message}</div></div>`); }
 }
 
 // ─── Admin: Requests ─────────────────────────────────────────────────────────
