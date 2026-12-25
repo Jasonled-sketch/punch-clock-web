@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>消防考試報名資格</title>
+<meta name="claude:search" content="勾選表：回答學歷、修過的課和證照，馬上看到能不能報考消防設備師與消防設備士、還缺什麼。每條規定都附官方網址。手機單頁表單，也可以叫做報名資格檢查表、應考資格自我檢查。">
+<style>
+:root{color-scheme:light;--bg:#fff;--ink:#1c2124;--mut:#5b6368;--line:#d5d9db;--red:#b3261e;--red2:#fbeae8;--ok:#1f6b3a;--ok2:#e3f2e7;--wait:#7a5200;--wait2:#fbf0d6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "PingFang TC","Microsoft JhengHei","Noto Sans TC",sans-serif;overflow-x:clip}
+main{max-width:720px;margin:0 auto;padding:0 16px 60px}
+h1{font-size:26px;line-height:1.25;margin:18px 0 6px}
+h1 small{font-size:13px;font-weight:400;color:var(--mut);margin-left:6px;white-space:nowrap}
+h2{font-size:20px;line-height:1.35;margin:34px 0 4px}
+h3{font-size:17px;margin:20px 0 8px;display:flex;justify-content:space-between;gap:10px}
+h3 span{font-weight:400;color:var(--mut);white-space:nowrap}
+p{margin:4px 0 12px}
+.m{color:var(--mut);font-size:15px}
+a{color:#0b57a4}
+#res{position:sticky;top:0;z-index:3;background:var(--bg);padding:10px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.r{border-radius:12px;padding:10px 12px;background:var(--wait2);color:var(--wait)}
+.r b{display:block;font-size:19px;line-height:1.3}
+.r.y{background:var(--ok2);color:var(--ok)}.r.n{background:var(--red2);color:var(--red)}
+.g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.g.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g:not(.three)>:last-child:nth-child(odd){grid-column:1/-1}
+button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
+.o{min-height:52px;width:100%;border:2px solid var(--line);border-radius:12px;background:#fff;padding:9px 10px;line-height:1.4;text-align:center}
+.o[aria-pressed=true]{border-color:var(--red);background:var(--red2);font-weight:700}
+.c{border:2px solid var(--line);border-radius:12px;display:flex;flex-direction:column}
+.c .o{border:0;flex:1}
+.c.on{border-color:var(--red)}
+.cr{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:0 8px 8px}
+.cr button{min-height:44px;border:1px solid var(--line);border-radius:9px;background:#fff;padding:0;font-size:14px;white-space:nowrap}
+.cr button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+#why{border:2px solid var(--line);border-radius:14px;padding:4px 16px 12px;margin-top:12px}
+#why li{margin:4px 0}
+ul{padding-left:1.2em;margin:6px 0}
+details{padding:12px 0}
+summary{cursor:pointer;font-weight:700;min-height:32px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td{border-top:1px solid var(--line);padding:7px 6px 7px 0;vertical-align:top}
+.wide{width:100%;min-height:52px;border:2px solid var(--line);border-radius:12px;background:#fff;margin-top:20px}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #0b57a4;outline-offset:2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>消防考試，我能不能報名<small>v1.0</small></h1>
+<p class="m">要考的人自己勾一次，上面兩格馬上變。2027 年預定報名 2/23～3/4、考試 6/5～6/7。</p>
+<div id="res" aria-live="polite"></div>
+<div id="why"></div>
+
+<h2>最高學歷</h2>
+<p class="m">有拿到畢業證書才算，還在讀的不算。國外學歷要符合教育部採認規定。</p>
+<div class="g three" id="edu"></div>
+
+<div id="dept">
+<h2>是不是從名單上的消防科系畢業</h2>
+<p class="m">不是每個消防系都算，要在考選部公告的名單上、學制也一樣，而且已經拿到那個科系的畢業證書。</p>
+<div class="g" id="fire"></div>
+<details><summary>打開看名單（13 筆）</summary><table id="list"></table>
+<p class="m">整理自<a href="https://wwwc.moex.gov.tw/main/controls/wHandEditorExtend_File.ashx?Fun=Laws&menu_id=320&item_id=107&file_id=173" target="_blank" rel="noopener">考選部公告名單</a>，最後一筆是 2026/11/3 公告。</p></details>
+</div>
+
+<div id="course">
+<h2>修過哪些課</h2>
+<p class="m">拿成績單來對。勾了課，再點這門是幾學分。每門課最多算 3 學分，超過的也點 3。<br>推廣教育學分班的遠距課，只有 2025/1/31 以前就拿到學分的才算；之後才拿到的請不要勾。</p>
+<div id="dom"></div>
+</div>
+
+<h2>有沒有這些證明</h2>
+<p class="m">有就點，沒有就不用點，可以點好幾個。</p>
+<div class="g" id="cert"></div>
+
+<button class="wide" id="clr">清空，換下一個人填</button>
+
+<h2>規定原文</h2>
+<ul>
+<li><a href="https://law.moj.gov.tw/LawClass/LawGetFile.ashx?FileId=0000382760&lan=C" target="_blank" rel="noopener">應考資格表（考試規則第 6 條附表一）</a></li>
+<li><a href="https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=R0040054" target="_blank" rel="noopener">消防設備人員考試規則全文</a></li>
+<li><a href="https://wwwc.moex.gov.tw/main/ExamLaws/wfrmExamLaws.aspx?kind=3&menu_id=320&laws_id=107" target="_blank" rel="noopener">考選部的考試法規頁</a></li>
+<li><a href="https://wwwc.moex.gov.tw/main/exam/wFrmExamInformation.aspx?y=2027&menu_id=145" target="_blank" rel="noopener">2027 年考試日期表（第 116050 號）</a></li>
+</ul>
+<p class="m">這頁只照規定幫你先對一次，最後由考選部審查證明文件決定。課名和表上不完全一樣、或兩門課很像時，能不能算也由考選部決定。有中華民國國籍的人照這頁看；外國人看考試規則第 9 條。考試規則第 5 條另外規定，有<a href="https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=D0120068" target="_blank" rel="noopener">消防設備人員法第 5 條</a>的情形，或依法不能考國家考試的人，不能報名。</p>
+<p class="m">2026/12/25 對照官方原文整理。你勾的內容只留在這台手機或電腦的瀏覽器裡。</p>
+</main>
+<script>
+{
+const EDU = [['low', '高中職<br>沒畢業'], ['high', '高中職<br>畢業'], ['col', '專科以上<br>畢業']];
+const DOM = [
+  ['理工基礎', ['化學（普通化學）', '化學及實驗', '物理（普通物理）', '物理及實驗', '電路學（基本電路學）', '電子學（基本電子學）', '應用電子學', '電工學', '電工學及實驗', '電學（基本電學）', '自動控制', '流體力學（中等流體力學）', '消防圖學', '工程圖學', '建築圖學', '工程材料', '材料科學']],
+  ['消防基礎', ['火災學', '火災動力學', '火災爆炸學', '熱力學', '熱力學及實驗', '化工熱力學', '高等熱力學', '熱傳學', '熱物理', '燃燒學', '防火構造', '建築防火', '工業防火', '防火管理', '消防水力學', '消防化學', '電氣安全（電氣安全概論）']],
+  ['消防設備與檢修', ['消防設備檢修實務', '消防設備檢測與實驗', '消防設備裝置實務', '滅火系統消防設備', '消防安全工程設計', '水系統消防安全設備', '化學系統消防安全設備', '警報系統（警報系統設計）', '避難系統（避難系統設計）', '警報避難設備', '防火與防爆', '排煙工程', '排煙系統設計', '工業通風', '消防機械']],
+  ['評估與管理', ['消防法規', '建築法規', '營建法規', '工程倫理', '工程經濟', '消防工程管理', '消防工程監造實務', '火災風險管理（及防阻）', '製程危害管理', '風險危害評估', '危害分析與風險評估', '危險物品管理', '危機管理', '火災危險評估', '火災保險學', '火災性能分析與評估', '火災保險分析與損失控制', '火災原因調查與鑑定']],
+];
+// 哪張證明讓哪個考試能報：s＝設備師、t＝設備士
+const CERT = [
+  ['gk', '高等檢定考試及格（消防相當類科）', 's'],
+  ['mp', '內政部核准暫行做消防設計、監造的專技人員', 's'],
+  ['pk', '普通檢定考試及格', 't'],
+  ['mt', '內政部核准暫行做消防檢修的技術士', 't'],
+  ['yb', '消防設備乙級技術士（五種任一張）', 't'],
+];
+const LIST = [
+  ['中央警察大學', '四年制消防學系消防組、災防組，二技消防學系'],
+  ['吳鳳科技大學', '四技日間部消防學系、二技進修學院消防學系'],
+  ['臺灣警察專科學校', '二專消防安全科'],
+  ['嘉南藥理大學', '公共安全及消防學士學位學程（學士後）'],
+  ['嘉南藥理大學', '四技日間部、二技進修部「公共安全及消防學士學位學程」'],
+  ['大仁科技大學', '四技日間部、進修部「消防安全學士學位學程」'],
+  ['中華醫事科技大學', '二技進修部「消防安全學士學位學程」'],
+  ['長榮大學', '四年制「消防安全學士學位學程」'],
+  ['大仁科技大學', '二年制進修部「消防安全學士學位學程」'],
+  ['大葉大學', '四年制消防安全學士學位學程'],
+  ['嘉南藥理大學', '四技日間部「公共安全及消防系」、五專日間部「公共安全及消防科」'],
+  ['嘉南藥理大學', '四技進修部、二技進修部「公共安全及消防系」'],
+  ['大仁科技大學', '五專日間部「消防安全科」'],
+];
+const blank = () => ({ edu: null, fire: null, c: {}, cert: {} });
+
+// 判斷：回傳 { s:{st,why[],miss[]}, t:{...} }，st＝yes｜no｜wait
+function judge(a) {
+  const picked = Object.entries(a.c);
+  const credits = picked.reduce((n, [, v]) => n + Math.min(3, v || 0), 0);
+  const noCredit = picked.filter(([, v]) => !v).length;
+  const counted = picked.filter(([, v]) => v);
+  const per = DOM.map((d, i) => counted.filter(([k]) => +k.split('-')[0] === i).length);
+  const courseOk = counted.length >= 7 && credits >= 20 && per.every(n => n >= 1);
+  const certS = CERT.filter(x => x[2] === 's' && a.cert[x[0]]).map(x => x[1]);
+  const certT = CERT.filter(x => x[2] === 't' && a.cert[x[0]]).map(x => x[1]);
+  const s = { st: 'wait', why: [], miss: [] }, t = { st: 'wait', why: [], miss: [] };
+  if (certS.length) { s.st = 'yes'; s.why = certS; }
+  else if (a.edu === 'col' && a.fire === 'y') { s.st = 'yes'; s.why = ['從名單上的消防科系畢業']; }
+  else if (a.edu === 'col' && courseOk) { s.st = 'yes'; s.why = [`專科以上畢業，修過 ${counted.length} 門課、${credits} 學分，四個領域都有`]; }
+  else if (a.edu === 'col') {
+    if (a.fire === null && !picked.length) s.miss = ['先回答是不是從名單上的消防科系畢業'];
+    else {
+      if (counted.length < 7) s.miss.push(`還差 ${7 - counted.length} 門課（要 7 門）`);
+      if (credits < 20) s.miss.push(`還差 ${20 - credits} 學分（要 20 學分）`);
+      per.forEach((n, i) => { if (!n) s.miss.push(`「${DOM[i][0]}」至少要有 1 門`); });
+      if (noCredit) s.miss.push(`有 ${noCredit} 門課還沒點幾學分`);
+      s.st = a.fire === 'n' && !noCredit ? 'no' : 'wait';
+      if (!picked.length) s.miss.unshift('有修過相關的課，就拿成績單在下面勾');
+      if (a.fire === null) s.miss.unshift('先回答是不是從名單上的消防科系畢業');
+    }
+  } else if (a.edu) { s.st = 'no'; s.miss = ['要先有專科以上的畢業證書', '畢業的是名單上的消防科系，或另外修過四個領域、合計 7 門課 20 學分', '沒有專科學歷的話，高等檢定考試及格或內政部核准的證明也可以，看下面「有沒有這些證明」']; }
+  else s.miss = ['先選學歷'];
+  if (a.edu === 'high' || a.edu === 'col') { t.st = 'yes'; t.why = ['高中職以上畢業就可以']; }
+  else if (s.st === 'yes') { t.st = 'yes'; t.why = ['能報設備師，就能報設備士']; }
+  else if (certT.length) { t.st = 'yes'; t.why = certT; }
+  else if (a.edu === 'low') { t.st = 'no'; t.miss = ['高中職畢業證書，或下面「有沒有這些證明」裡的任一張']; }
+  else t.miss = ['先選學歷'];
+  return { s, t, credits, count: counted.length, per };
+}
+
+const $ = id => document.getElementById(id);
+const KEY = 'fe_elig';
+let A = blank(), UNDO = null;
+try { const v = JSON.parse(localStorage.getItem(KEY)); if (v && v.c && v.cert) A = { ...blank(), ...v }; } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(A)); } catch {} };
+const opt = (act, v, label, on) => `<button class="o" data-a="${act}" data-v="${v}" aria-pressed="${!!on}">${label}</button>`;
+const WORD = { yes: '可以報', no: '還不能報', wait: '還沒填完' };
+function draw() {
+  const j = judge(A);
+  $('res').innerHTML = [['消防設備師', j.s], ['消防設備士', j.t]].map(([n, x]) => `<div class="r ${x.st === 'yes' ? 'y' : x.st === 'no' ? 'n' : ''}">${n}<b>${WORD[x.st]}</b></div>`).join('');
+  $('why').innerHTML = [['設備師', j.s], ['設備士', j.t]].map(([n, x]) => `<h3>${n}：${x.st === 'yes' ? '符合哪一條' : x.st === 'no' ? '還缺什麼' : '下一步'}</h3><ul>${(x.st === 'yes' ? x.why : x.miss).map(y => `<li>${y}</li>`).join('')}</ul>`).join('');
+  $('edu').innerHTML = EDU.map(([v, n]) => opt('edu', v, n, A.edu === v)).join('');
+  $('dept').hidden = $('course').hidden = A.edu !== 'col';
+  $('fire').innerHTML = opt('fire', 'y', '是，已畢業', A.fire === 'y') + opt('fire', 'n', '不是', A.fire === 'n');
+  $('course').hidden = A.edu !== 'col' || A.fire === 'y';
+  $('dom').innerHTML = `<h3>合計<span>${j.count}/7 門・${j.credits}/20 學分</span></h3>` + DOM.map(([n, cs], i) => `<h3>${n}<span>${j.per[i] ? '有 ' + j.per[i] + ' 門' : '至少 1 門'}</span></h3><div class="g">` + cs.map((c, k) => {
+    const id = i + '-' + k, on = id in A.c;
+    return `<div class="c ${on ? 'on' : ''}">${opt('c', id, c, on)}${on ? `<div class="cr">${[1, 2, 3].map(x => `<button data-a="cr" data-v="${id}" data-n="${x}" aria-label="${c} ${x} 學分" aria-pressed="${A.c[id] === x}">${x} 學分</button>`).join('')}</div>` : ''}</div>`;
+  }).join('') + '</div>').join('');
+  $('cert').innerHTML = CERT.map(([v, n]) => opt('cert', v, n, A.cert[v])).join('');
+  $('clr').textContent = UNDO ? '復原剛才清掉的' : '清空，換下一個人填';
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const { a, v, n } = b.dataset;
+  if (b.id === 'clr') { if (UNDO) { A = UNDO; UNDO = null; } else { UNDO = A; A = blank(); scrollTo(0, 0); } }
+  else if (!a) return;
+  else {
+    UNDO = null;
+    if (a === 'edu' || a === 'fire') A[a] = A[a] === v ? null : v;
+    if (a === 'c') { if (v in A.c) delete A.c[v]; else A.c[v] = 0; }
+    if (a === 'cr') A.c[v] = +n;
+    if (a === 'cert') A.cert[v] = !A.cert[v];
+  }
+  const y = scrollY; save(); draw();
+  if (a) { scrollTo(0, y); document.querySelector(`[data-a="${a}"][data-v="${v}"]${n ? `[data-n="${n}"]` : ''}`)?.focus({ preventScroll: true }); }
+});
+$('list').innerHTML = LIST.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+draw();
+}
+</script>
+</body>
+</html>
