@@ -291,7 +291,7 @@
 <!-- ══ APP ══ -->
 <div id="app" class="hidden">
   <div id="topbar">
-    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.30</span></div>
+    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.31</span></div>
     <div style="display:flex;align-items:center;gap:10px">
       <span id="tb-user" style="font-size:13px;opacity:.9"></span>
       <button class="btn-logout" onclick="logout()">登出</button>
@@ -1678,8 +1678,20 @@ async function doPunchOut() {
   const now = new Date();
   const F = CONFIG.FID.R;
   try {
+    if (!OPEN_REC || fmtDate(now) !== OPEN_REC.date) {         // 今天沒有卡 → 先看是不是昨天做到現在，或前幾天忘了下班（不可以直接多一張只有下班的卡）
+      bustCache();
+      const mine = await ragicGet(CONFIG.SHEETS.RECORDS, { where:`${F.email},eq,${ME.email}` });
+      const tdy = mine.find(r => muLive(r) && r[F.date] === fmtDate(now) && r[F.start_time] && !r[F.end_time]);   // 這頁開著沒重整，今天已經在 LINE 打過上班
+      const prev = openBeforeWeb(mine, fmtDate(now)), last = tdy || prev[prev.length - 1];
+      const lastAt = last && parseDatetime(`${last[F.date]} ${stripSec(last[F.start_time])}`);
+      if (tdy || last && now.getHours() < 6 && now - lastAt <= MU_MAX_SPAN * 60000) {   // 跟 LINE 打卡同規則：早上 6 點前、離上班 18 小時內＝昨天那段的下班
+        OPEN_REC = { ragicId: last._ragicId, date: last[F.date], start_time: stripSec(last[F.start_time]), end_time: '', breaks_minutes: Number(last[F.breaks_minutes]) || 0, work_content: last[F.work_content] || '' };
+      } else {
+        OPEN_REC = null;
+        if (prev.length && !confirm(`${prev.map(muSay).join('\n')}。\n\n現在要打的是今天 ${addDay(fmtDate(now)).slice(5)} 的下班嗎？\n要補前面那天，請按「取消」，到 LINE 申請中心選「補下班」。`)) { closeModal(); return; }
+      }
+    }
     if (OPEN_REC) {
-      if (fmtDate(now) !== OPEN_REC.date) { toast('跨日下班不允許，請申請補登', 'red'); closeModal(); return; }
       // 有上班時間才算時數薪資；漏打上班則時數 0（待補上班卡後重算）
       let hours = 0, subtotal = 0;
       if (OPEN_REC.start_time) {
@@ -1697,7 +1709,7 @@ async function doPunchOut() {
         [F.end_time]: fmtHHMM(now), [F.hours]: String(hours), [F.subtotal]: String(subtotal), [F.work_content]: wcFinal
       });
       closeModal();
-      toast(OPEN_REC.start_time ? `下班打卡成功！${hours}h　$${subtotal}` : '已記錄下班，請記得補打上班卡', 'green');
+      toast(OPEN_REC.start_time ? `下班打卡成功！${OPEN_REC.date !== fmtDate(now) ? `算在 ${addDay(OPEN_REC.date).slice(5)}　` : ''}${hours}h　$${subtotal}` : '已記錄下班，請記得補打上班卡', 'green');
     } else {
       // 今天還沒有任何記錄就先打下班 → 建立漏打上班的記錄
       const gps = await captureGPS();
@@ -1959,6 +1971,14 @@ async function doSubmitReq() {
     const mine = await getMyReqs();
     const dupq = mine.find(q => q.date === date.replace(/-/g, '/') && q.start_time === start && q.end_time === end && (q.status === 'pending' || q.status === 'approved'));
     if (dupq) { toast(`此日期時段已有補登申請（${dupq.status === 'approved' ? '已核准' : '待審核'}），無需重複送出`, 'red'); return; }
+    const dq = date.replace(/-/g, '/');
+    if (dq === fmtDate(new Date()) && toMin(end) > toMin(fmtHHMM(new Date()))) { toast(`今天 ${end} 還沒到，不能先補`, 'red'); return; }
+    bustCache();
+    const myRecs = await ragicGet(CONFIG.SHEETS.RECORDS, { where:`${CONFIG.FID.R.email},eq,${ME.email}` });
+    const why = muBlockWeb({ date: dq, start_time: start, end_time: end }, myRecs, []);
+    if (why) { alert(why.replace('請他到', '請到')); return; }
+    const prevOpen = myRecs.some(r => muLive(r) && r[CONFIG.FID.R.date] === dq) ? [] : openBeforeWeb(myRecs, dq);
+    if (prevOpen.length && !confirm(`${prevOpen.map(muSay).join('\n')}。\n\n你現在選的是 ${addDay(dq).slice(5)}，日期確定沒錯嗎？\n要補前面那天，請按「取消」。`)) return;
     await ragicPost(CONFIG.SHEETS.REQUESTS, {
       [F.email]: ME.email, [F.name]: MY_WORKER?.name || ME.name,
       [F.date]: date.replace(/-/g,'/'), [F.start_time]: start, [F.end_time]: end,
@@ -2699,6 +2719,7 @@ function snapExtraTxt(s) {
        + (s.holidayPart ? `　＋假日加給 $${s.holidayPart.toLocaleString()}` : '');
 }
 
+function halfPunchText(r) { return r.start_time ? `${r.start_time} 有上班，還沒有下班卡` : `${r.end_time} 有下班，沒有上班卡`; }
 async function lockPayroll(relock) {
   const rpt = _RPT;                                              // 只認按下去那一刻的月報：鎖到一半換月份，_RPT 會變成別的月份
   if (!rpt || !rpt.payrollRows.length) { toast('無資料可鎖定', 'red'); return; }
@@ -2708,7 +2729,10 @@ async function lockPayroll(relock) {
   const msg = relock
     ? `⚠️ 重新鎖定 ${rpt.ym} 薪資？\n\n將「覆蓋」既有快照，新定版＝目前重算值（含事後補正，如全勤獎金）。\n覆蓋後舊快照不保留，發薪與清冊一律以新定版為準。`
     : `確定鎖定 ${rpt.ym} 薪資？\n鎖定後該月以此快照為準，事後改打卡不影響已發薪資。`;
-  if (!confirm(msg)) return;
+  const fullSet = new Set((WORKERS || []).filter(w => ['正式員工', '工讀生', '承攬'].includes(w.emp_type)).map(w => w.email));   // 工讀、承攬會少付，離職的人最後一個月也要看到
+  const half = (rpt.incomplete || []).filter(r => fullSet.has(r.email));   // 打卡少一邊的日子會被算沒來 → 鎖薪前一定要先看到
+  const halfWarn = half.length ? `🟠 還有 ${half.length} 筆打卡少一邊，這幾天的薪資會算錯：\n${half.slice(0, 8).map(r => `・${r.name} ${r.date.slice(5)} ${halfPunchText(r)}`).join('\n')}\n\n建議先按「取消」，補好再鎖。\n\n` : '';
+  if (!confirm(halfWarn + msg)) return;
   const F = CONFIG.FID.P;
   const ym = rpt.ym;
   const now = fmtDateTime(new Date());
@@ -3349,7 +3373,8 @@ function showReportDetail(email) {
 
   // 漏打下班明細
   const noOutRows = (incomplete || []).filter(r => r.email === email)
-    .map(r => `${addDay(r.date)}　${r.start_time} 上班，未打下班卡`);
+    .map(r => `${addDay(r.date)}　${halfPunchText(r)}`);
+  const halfByDate = {}; (incomplete || []).filter(r => r.email === email).forEach(r => { (halfByDate[r.date] = halfByDate[r.date] || []).push(r); });   // 只打一邊的卡：每日出缺勤要照實寫，不能寫「未打卡」
 
   // 請假明細（當月已核准）
   const appr = leaves.filter(l => l.email === email && l.status === 'approved' && (l.start_date || '').startsWith(ym));
@@ -3415,8 +3440,9 @@ function showReportDetail(email) {
     // 💪 當日加班（Jason 2026/08/12：加班沒出現在每日出缺勤）——加班不進 dayOff（它不扣工時），故另外抓
     const otToday = (otAll || []).filter(o => o.email === email && o.ot_type === '加班'
       && ['approved', 'pending'].includes(o.status) && o.date === ds);
-    const otHtml = otToday.length ? otToday.map(o =>
-      `<span style="color:${o.status === 'approved' ? '#2e7d32' : '#e65100'}">💪 ${o.start_time}-${o.end_time} ${o.status === 'approved' ? '加班' : '加班(待審)'}${o.hours}h</span>`).join(' ') : '';
+    const halfHtml = (halfByDate[ds] || []).map(r => `<span style="color:#c2410c;font-weight:700">🟠 ${halfPunchText(r)}</span>`).join('<br>');
+    const otHtml = (halfHtml ? halfHtml + (otToday.length ? '<br>' : '') : '') + (otToday.length ? otToday.map(o =>
+      `<span style="color:${o.status === 'approved' ? '#2e7d32' : '#e65100'}">💪 ${o.start_time}-${o.end_time} ${o.status === 'approved' ? '加班' : '加班(待審)'}${o.hours}h</span>`).join(' ') : '');
     const recsT = recsByDate[ds] || [];
     if (recsT.length >= 2) {                                  // 多時段（工讀生分段上班）：合併顯示+加總
       const parts = recsT.map(r => { const i = r.start_time, o = r.end_time; return i ? (o ? `${i}-${o}` : `${i}-進行中`) : ''; }).filter(Boolean);
@@ -3473,6 +3499,7 @@ function showReportDetail(email) {
       const icon = sp.type === '颱風假' ? '🌀' : sp.type === '全體特休' ? '🌴' : '🎌';
       restHtml = `<span style="color:${unpaid ? '#e65100' : '#1565c0'}">${icon}${sp.note || sp.type}（${unpaid ? '放假·不支薪' : '放假'}）</span>`;
     }
+    else if (halfHtml) {}                                     // 只打一邊的卡 → 上面 halfHtml 會寫，不算「未打卡」
     else if (isHol) continue;                                 // 純週末(無特殊日設定) → 不列
     else if (dMs < todayMs) { if (isCheng) continue; restHtml = `<span style="color:#c62828">未打卡</span>`; missCnt++; }  // 未打卡 → 日期下一行（承攬無固定班表,不列未打卡日）
     else continue;
@@ -3750,13 +3777,49 @@ function showApproveModal(req) {
   `);
 }
 
+// ─── 補打卡防呆（v11.31，2026/12/27）：核准後不可以留下「只有一邊」的卡 ───
+// 🩸 偉智 12/24 08:22 上班，半夜 12/25 04:41 補下班，日期帶成 12/25 → 12/24 被算曠職、全勤沒了。
+// ⚠️ 跟機器人 lib/muGuard.js 的 check 是同一套規則，要改兩邊一起改。
+const MU_MAX_SPAN = 18 * 60;                                   // 上班到下班最多 18 小時，超過就是打錯
+function spanMinWeb(a, b) { const m = toMin(b) - toMin(a); return m < 0 ? m + 1440 : m; }   // 下班比上班早＝做到隔天
+const muLive = r => r[CONFIG.FID.R.rec_status] !== 'cancelled' && r[CONFIG.FID.R.rec_status] !== 'deleted';
+// date 之前 3 天內還沒下班的卡
+function openBeforeWeb(recs, date) {
+  const F = CONFIG.FID.R, n = Date.parse(date.replace(/\//g, '-'));
+  return recs.filter(r => { const d = (n - Date.parse(String(r[F.date] || '').replace(/\//g, '-'))) / 864e5; return muLive(r) && r[F.start_time] && !r[F.end_time] && d >= 1 && d <= 3; })
+    .sort((a, b) => a[F.date].localeCompare(b[F.date]));
+}
+const muSay = r => `${addDay(r[CONFIG.FID.R.date]).slice(5)} ${stripSec(r[CONFIG.FID.R.start_time])} 有上班、還沒有下班卡`;
+// 回 ''＝可以；有字＝擋下的原因。recs：這個人的打卡；reqs：這個人的補登單
+function muBlockWeb(req, recs, reqs) {
+  const F = CONFIG.FID.R, Q = CONFIG.FID.Q, st = stripSec(req.start_time), et = stripSec(req.end_time);
+  const day = recs.filter(r => muLive(r) && r[F.date] === req.date), open = day.filter(r => r[F.start_time] && !r[F.end_time]);
+  const name = addDay(req.date).slice(5), prev = openBeforeWeb(recs, req.date).map(muSay).join('\n');
+  if (et && !st) {
+    if (open.some(r => spanMinWeb(stripSec(r[F.start_time]), et) <= MU_MAX_SPAN)) return '';
+    if (open.length) return `${muSay(open[0])}，補的下班 ${et} 比上班早，對不起來。`;
+    if (reqs.some(q => q[Q.date] === req.date && q[Q.status] === 'pending' && q[Q.start_time] && !q[Q.end_time])) return `${name} 的「補上班」還沒審，請先核准那一張，再核准這張補下班。`;
+    return `${name} 沒有上班卡在等下班卡，對不起來。\n${prev ? prev + '。\n多半是日期填錯，請按「駁回」，請他改日期再送一次。' : '請先確認日期。'}`;
+  }
+  if (st && !et) {
+    const outs = day.filter(r => !r[F.start_time] && r[F.end_time]);
+    if (outs.length) return outs.some(r => spanMinWeb(st, stripSec(r[F.end_time])) <= MU_MAX_SPAN) ? '' : `${name} 的下班卡是 ${stripSec(outs[0][F.end_time])}，補的上班 ${st} 比下班晚，對不起來。`;
+    if (open.length) return `${muSay(open[0])}，不能再補一張上班。`;
+    const outMu = reqs.some(q => q[Q.date] === req.date && q[Q.status] === 'pending' && q[Q.end_time] && !q[Q.start_time]);   // 第二段整段忘打：補下班也送了
+    if (day.length && req.date !== fmtDate(new Date()) && !outMu) return `${name} 上下班卡都有了，只補上班會少一張下班卡。`;
+    return '';
+  }
+  const hit = open.find(r => toMin(stripSec(r[F.start_time])) < toMin(et));
+  return hit ? `${muSay(hit)}。\n要補這段的下班，請他到 LINE 申請中心選「補下班」。\n要補的是另一段，請先補這段的下班，核准後再送。` : '';
+}
+
 // 補登單只補一邊時，找當天缺那一邊、而且時間前後合理的打卡列（找不到回 undefined＝照舊新增）
 function pickOpenRec(recs, F, req) {
   const st = stripSec(req.start_time), et = stripSec(req.end_time);
-  if (et && !st) return recs.filter(r => r[F.start_time] && !r[F.end_time] && stripSec(r[F.start_time]) < et)
-    .sort((a, b) => stripSec(b[F.start_time]).localeCompare(stripSec(a[F.start_time])))[0];
-  if (st && !et) return recs.filter(r => !r[F.start_time] && r[F.end_time] && stripSec(r[F.end_time]) > st)
-    .sort((a, b) => stripSec(a[F.end_time]).localeCompare(stripSec(b[F.end_time])))[0];
+  if (et && !st) return recs.filter(r => r[F.start_time] && !r[F.end_time] && spanMinWeb(stripSec(r[F.start_time]), et) <= MU_MAX_SPAN)
+    .sort((a, b) => spanMinWeb(stripSec(a[F.start_time]), et) - spanMinWeb(stripSec(b[F.start_time]), et))[0];   // 做到隔天凌晨的也要對得到
+  if (st && !et) return recs.filter(r => !r[F.start_time] && r[F.end_time] && spanMinWeb(st, stripSec(r[F.end_time])) <= MU_MAX_SPAN)
+    .sort((a, b) => spanMinWeb(st, stripSec(a[F.end_time])) - spanMinWeb(st, stripSec(b[F.end_time])))[0];
   return undefined;
 }
 
@@ -3784,20 +3847,20 @@ async function doApprove() {
     // v11.25 只補一邊（補上班或補下班）→ 併進當天那筆缺的打卡，不再另開一列（與 LINE 核准同規則）。
     // 🩸莊鈺萱 2026/11/20：網頁核准補下班 12:30 另開一列，07:27 那列一直沒下班 →「異常修復」一直跳。時段重報單照舊一律新增。
     let open = null;
+    bustCache();
+    const empRecs = await ragicGet(CONFIG.SHEETS.RECORDS, { where:`${F.email},eq,${req.email}` });
+    const why = muBlockWeb(req, empRecs, sameEmail);
+    if (why) { alert('⛔ 沒有核准\n\n' + why); return; }
     if (!!req.start_time !== !!req.end_time && String(req.reason || '').indexOf('[重報]') < 0) {
-      bustCache();
-      const dayRecs = (await ragicGet(CONFIG.SHEETS.RECORDS, { where:`${F.email},eq,${req.email}` }))
-        .filter(r => r[F.date] === req.date && r[F.rec_status] !== 'cancelled' && r[F.rec_status] !== 'deleted');
-      open = pickOpenRec(dayRecs, F, req) || null;
+      open = pickOpenRec(empRecs.filter(r => r[F.date] === req.date && muLive(r)), F, req) || null;
     }
     const sT = open ? (stripSec(open[F.start_time]) || req.start_time) : req.start_time;
     const eT = open ? (stripSec(open[F.end_time]) || req.end_time) : req.end_time;
     const wc = (open && open[F.work_content]) || req.work_content;
     let hours = 0, subtotal = 0;
     if (worker && sT && eT) {
-      const start = parseDatetime(`${req.date} ${sT}`);
-      const end = parseDatetime(`${req.date} ${eT}`);
-      const grossMin = (end - start) / 60000;
+      const span = spanMinWeb(stripSec(sT), stripSec(eT));
+      const grossMin = span <= MU_MAX_SPAN ? span : 0;         // 做到隔天凌晨的要加一天，原本會算成 0 小時
       // 承攬 0.25h 單位＋費率依內外勤（補登單的工作內容含「外」＝外勤）；工讀補班日算平日時薪；正職月薪制固定 0
       hours = calcPayHours(grossMin / 60, worker);
       subtotal = Math.round(hours * calcRate(req.date, worker, await getMakeupSet(), wc)) || 0;
