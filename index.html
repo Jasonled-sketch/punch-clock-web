@@ -291,7 +291,7 @@
 <!-- ══ APP ══ -->
 <div id="app" class="hidden">
   <div id="topbar">
-    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.31</span></div>
+    <div class="t">打卡系統 <span class="ver" id="app-ver">v11.32</span></div>
     <div style="display:flex;align-items:center;gap:10px">
       <span id="tb-user" style="font-size:13px;opacity:.9"></span>
       <button class="btn-logout" onclick="logout()">登出</button>
@@ -2714,9 +2714,10 @@ function snapExtra(s) {
 }
 // 快照的加項：拆得開就顯示「全勤獎金」「假日加給」兩筆，拆不開維持合併標示
 function snapExtraTxt(s) {
-  if (s.attendPart === undefined) { const ex = snapExtra(s); return ex ? `　＋假日加給/全勤 $${ex.toLocaleString()}` : ''; }
+  if (s.attendPart === undefined) { const ex = snapExtra(s); return ex ? `　＋假日加給/全勤/誤餐費 $${ex.toLocaleString()}` : ''; }
   return (s.attendPart ? `　＋全勤獎金 $${s.attendPart.toLocaleString()}` : '')
-       + (s.holidayPart ? `　＋假日加給 $${s.holidayPart.toLocaleString()}` : '');
+       + (s.holidayPart ? `　＋假日加給 $${s.holidayPart.toLocaleString()}` : '')
+       + (s.mealPart ? `　＋誤餐費 $${s.mealPart.toLocaleString()}` : '');
 }
 
 function halfPunchText(r) { return r.start_time ? `${r.start_time} 有上班，還沒有下班卡` : `${r.end_time} 有下班，沒有上班卡`; }
@@ -2827,7 +2828,7 @@ async function viewReport() {
       if ((a.absentDeduct || 0) + (a.disasterDeduct || 0) === s.absentd) { s.absentPart = a.absentDeduct || 0; s.disasterPart = a.disasterDeduct || 0; }
       // 快照沒有「全勤獎金/假日加給」獨立欄（由 net 反推合計）；與 API 對得上就拆開顯示，對不上維持合併
       const _ex = Math.round(s.net - s.base - s.ot + s.absentd + s.lated + s.leaved + s.labor + s.health);
-      if ((a.attendBonus || 0) + (a.holidayBonus || 0) === _ex) { s.attendPart = a.attendBonus || 0; s.holidayPart = a.holidayBonus || 0; }
+      if ((a.attendBonus || 0) + (a.holidayBonus || 0) + (a.mealPay || 0) === _ex) { s.attendPart = a.attendBonus || 0; s.holidayPart = a.holidayBonus || 0; s.mealPart = a.mealPay || 0; }
     });
     if (!_API_SALARY && showPay) h += `<div style="background:#fdeaea;color:#c00;padding:10px 14px;border-radius:10px;margin:6px 0 10px;font-weight:700">⚠️ 薪資 API 未連線——以下薪資為「離線估算」僅供參考，已禁止鎖薪。請稍後重新整理。</div>`;  // 防呆：fallback 數字不可鎖薪（deptmgr 不顯示薪資,免驚擾）
     actives.forEach(w => {
@@ -2901,6 +2902,7 @@ async function viewReport() {
       // 全勤獎金：2026/07 起計入 net（2026/08/10 拍板提前）（工資性質）。API 優先，離線用本地估算（bot lib/attCalc.js:243-255 同規則）
       const attendBonus = _apiS ? (_apiS.attendBonus || 0)
         : calcAttendBonusLocal(w, isFull, ym, appr, absent, teTotM, shHours, specialSet, makeupSet);
+      const mealPay = _apiS ? (_apiS.mealPay || 0) : 0;      // 🍱 誤餐費（v11.32，2027/01 起）：只吃薪資 API，離線估算不猜
       const net = _apiS ? _apiS.net : Math.round(base + otPay + holidayBonus + attendBonus - absentDeduct - disasterDeduct - lateDeduct - leaveDeduct - laborIns - healthIns);
       // 特休：優先吃薪資 API（帶查詢年月→期末封存,月報數字固定不隨今天漂移）,fallback leave-balance/本地
       const _an = annualNums(w, leaves, shHours, isFull, _apiS, ym);
@@ -2916,7 +2918,7 @@ async function viewReport() {
       const dAbsent = snap ? snap.absentd : (absentDeduct + disasterDeduct);
       const dLate = snap ? snap.lated : lateDeduct, dLeave = snap ? snap.leaved : leaveDeduct;
       const dLabor = snap ? snap.labor : laborIns, dHealth = snap ? snap.health : healthIns;
-      const dExtra = snap ? snapExtra(snap) : (holidayBonus + attendBonus);   // 假日加給＋全勤獎金（快照由 net 反推）
+      const dExtra = snap ? snapExtra(snap) : (holidayBonus + attendBonus + mealPay);   // 假日加給＋全勤獎金＋誤餐費（快照由 net 反推）
       const dNet = snap ? snap.net : net;
       const netDrift = snap ? Math.round(net - snap.net) : 0;                 // 鎖定後資料異動造成的差額（不改顯示，只提示）
       const personalCnt = appr.filter(l => l.leave_type === '事假').length;
@@ -2975,7 +2977,7 @@ async function viewReport() {
           <div class="pay-detail">
             ${snap
               ? `${isFull?'月薪':'本薪'} $${dBase.toLocaleString()}${dOtPay?`　＋加班 $${dOtPay.toLocaleString()}`:''}${snapExtraTxt(snap)}${snapAbsentTxt(snap)}${dLate?`　－遲到早退不計薪 $${dLate.toLocaleString()}`:''}${dLeave?`　－請假不計薪 $${dLeave.toLocaleString()}`:''}${dLabor?`　－勞保自付 $${dLabor.toLocaleString()}`:''}${dHealth?`　－健保自付 $${dHealth.toLocaleString()}`:''}`
-              : `${isFull?'月薪':'本薪'} $${base.toLocaleString()}${otPay?`　＋加班 $${otPay.toLocaleString()}`:''}${attendBonus?`　＋全勤獎金 $${attendBonus.toLocaleString()}`:''}${holidayBonus?`　＋假日加給 $${holidayBonus.toLocaleString()}`:''}${absentDeduct?`　－曠職 $${absentDeduct.toLocaleString()}`:''}${disasterDeduct?`　－天災假不計薪 $${disasterDeduct.toLocaleString()}`:''}${lateDeduct?`　－遲到早退不計薪 $${lateDeduct.toLocaleString()}`:''}${leaveDeduct?`　－請假不計薪 $${leaveDeduct.toLocaleString()}`:''}${laborIns?`　－勞保自付 $${laborIns.toLocaleString()}`:''}${healthIns?`　－健保自付 $${healthIns.toLocaleString()}`:''}`}
+              : `${isFull?'月薪':'本薪'} $${base.toLocaleString()}${otPay?`　＋加班 $${otPay.toLocaleString()}`:''}${attendBonus?`　＋全勤獎金 $${attendBonus.toLocaleString()}`:''}${holidayBonus?`　＋假日加給 $${holidayBonus.toLocaleString()}`:''}${mealPay?`　＋誤餐費 $${mealPay.toLocaleString()}`:''}${absentDeduct?`　－曠職 $${absentDeduct.toLocaleString()}`:''}${disasterDeduct?`　－天災假不計薪 $${disasterDeduct.toLocaleString()}`:''}${lateDeduct?`　－遲到早退不計薪 $${lateDeduct.toLocaleString()}`:''}${leaveDeduct?`　－請假不計薪 $${leaveDeduct.toLocaleString()}`:''}${laborIns?`　－勞保自付 $${laborIns.toLocaleString()}`:''}${healthIns?`　－健保自付 $${healthIns.toLocaleString()}`:''}`}
           </div>
         </div>` : ''}
       </div>`;
@@ -3028,7 +3030,7 @@ function buildEmpDetailRows(w) {
     //    核心版逐日加總必然等於月底 otPay/holidayBonus/leaveDeduct/disasterDeduct（測試㉒鎖住）。
     let addPay = 0, dedPay = 0;
     const _pbd = _apiC && _apiC.payByDate && _apiC.payByDate[ds];
-    if (_pbd) { addPay = Math.round((_pbd.ot || 0) + (_pbd.hol || 0)); dedPay = Math.round((_pbd.lv || 0) + (_pbd.dis || 0)); }
+    if (_pbd) { addPay = Math.round((_pbd.ot || 0) + (_pbd.hol || 0) + (_pbd.meal || 0)); dedPay = Math.round((_pbd.lv || 0) + (_pbd.dis || 0)); }
     else if (!_apiC) {                                       // API 掛掉才本地估算（僅供參考，不得用於發薪/簽名文件）
       const isWknd = [0, 6].includes(dow) || (holidaySet && holidaySet.has(ds));
       dayOt.forEach(o => { if (o.hours) addPay += Math.round(calcOtPayByHours(parseFloat(o.hours) || 0, hourlyPayOf(w, ym), isWknd)); });
@@ -3047,6 +3049,7 @@ function buildEmpDetailRows(w) {
     if (_pbd && (_pbd.cpH || 0) > 0) memo = `加班 ${_pbd.otH}h 已換補休 ${_pbd.cpH}h（不另計加班費）`;
     else if (dayOt.length && _pbd && !(_pbd.ot > 0) && !(_pbd.otH > 0)) memo = '加班時段與實際打卡無交集，未計加班費';
     else if (dayOt.length && _pbd && (_pbd.otH || 0) > 0 && (_pbd.otH || 0) < dayOt.reduce((a, o) => a + (parseFloat(o.hours) || 0), 0)) memo = `加班依實際在場計 ${_pbd.otH}h（申請時數未做滿）`;
+    if (_pbd && _pbd.meal > 0) memo = (memo ? memo + '；' : '') + `中午加班滿 30 分鐘，誤餐費 ＋$${_pbd.meal}`;   // 🍱 v11.32
     // ⚖️ v11.27 新制假日（2027 起）：寫「做幾小時 → 加發一日＋超時加班費」，員工看得懂為什麼做半天也拿一天
     if (_pbd && _pbd.holWH > 0) { const hTxt = `${(holidaySet && holidaySet.has(ds)) ? '國定假日' : '週日'}有來上班 ${_pbd.holWH}h：加發一日工資${_pbd.holOvH > 0 ? `＋超過的 ${_pbd.holOvH}h 照加班費` : '（不滿一天也發一天）'} ＝ ＋$${Math.round(_pbd.hol || 0).toLocaleString()}`; memo = memo ? memo + '；' + hTxt : hTxt; }
     // 🌀 颱風／天災停班日：有來沒來都要看得出是颱風假，金額寫成算式（Jason 2026-11-09；用「不計薪」不用「扣」）
@@ -3078,8 +3081,9 @@ function paySummaryOf(w) {
     base: sp ? sp.base : a2.base,
     otPay: sp ? sp.ot : a2.otPay,
     // 快照無「全勤/假日加給/天災」獨立欄；v11.10 起以 API 比對後拆解，拆不開才退回合併值
-    attendBonus: sp ? (sp.attendPart !== undefined ? sp.attendPart : snapExtra(sp) - a2.holidayBonus) : a2.attendBonus,
+    attendBonus: sp ? (sp.attendPart !== undefined ? sp.attendPart : snapExtra(sp) - a2.holidayBonus - (a2.mealPay || 0)) : a2.attendBonus,
     holidayBonus: sp ? (sp.holidayPart !== undefined ? sp.holidayPart : a2.holidayBonus) : a2.holidayBonus,
+    mealPay: (sp && sp.mealPart !== undefined ? sp.mealPart : a2.mealPay) || 0,   // 🍱 誤餐費：獨立一欄，不併進加班費或津貼
     absentDeduct: sp ? (sp.absentPart !== undefined ? sp.absentPart : sp.absentd) : a2.absentDeduct,
     disasterDeduct: sp ? (sp.disasterPart !== undefined ? sp.disasterPart : '') : a2.disasterDeduct,
     lateDeduct: sp ? sp.lated : a2.lateDeduct,
@@ -3121,7 +3125,7 @@ function buildMonthWorkbook(ExcelJS) {
   const ym = _RPT.ym, ymF = ym.replace('/', '-');
   const ver = ((document.getElementById('app-ver') || {}).textContent || '').trim();
   const D_HEAD = ['姓名', '日期', '星期', '預定上班', '預定下班', '預定休息', '實際上班', '實際下班', '請假開始', '請假結束', '假別', '加班開始', '加班結束', '實際工時', '遲到分', '早退分', '應加發', '應扣除', '備註'];
-  const S_HEAD = ['年月', '姓名', '出勤天數', '總工時', '本薪', '本月加班時數', '加班費', '全勤獎金', '假日加給', '曠職扣', '天災假不計薪', '遲到早退不計薪', '請假不計薪', '勞保自付', '健保自付', '實發金額', '特休剩餘(天)', '本月補休餘額(時)', '薪資狀態', '重算實發(對照)'];
+  const S_HEAD = ['年月', '姓名', '出勤天數', '總工時', '本薪', '本月加班時數', '加班費', '全勤獎金', '假日加給', '誤餐費', '曠職扣', '天災假不計薪', '遲到早退不計薪', '請假不計薪', '勞保自付', '健保自付', '實發金額', '特休剩餘(天)', '本月補休餘額(時)', '薪資狀態', '重算實發(對照)'];
   const MONEY = '#,##0;-#,##0;"-"', HRS = '0.##;-0.##;"-"';
   const thin = { style: 'thin', color: { argb: 'FF808080' } }, box = { top: thin, left: thin, bottom: thin, right: thin };
   const red = { style: 'medium', color: { argb: 'FFC00000' } };
@@ -3131,9 +3135,9 @@ function buildMonthWorkbook(ExcelJS) {
   const numOr = v => (v === '' || v == null) ? null : (typeof v === 'number' ? v : (isNaN(Number(v)) ? v : Number(v)));
   const detailVals = r => [r[0], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13], numOr(r[14]), numOr(r[15]), numOr(r[16]), numOr(r[17]), numOr(r[18]), r[19]];
   const fmtDetail = row => { row.getCell(14).numFmt = HRS; [17, 18].forEach(i => row.getCell(i).numFmt = MONEY); [15, 16].forEach(i => row.getCell(i).font = { ...font, color: { argb: 'FFC00000' } }); row.getCell(19).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true }; if (/颱風|天災/.test(String(row.getCell(11).value || ''))) row.getCell(11).font = { ...font, bold: true, color: { argb: 'FFE65100' } }; };
-  const sumVals = (w, s) => { const drift = s.locked ? Math.round(s.liveNet - s.net) : 0; return [ym, w.name, s.attendDays, s.totH, s.base, s.otH, s.otPay, s.attendBonus, s.holidayBonus, s.absentDeduct, numOr(s.disasterDeduct), s.lateDeduct, s.leaveDeduct, s.laborIns, s.healthIns, s.net, s.annualRemain, s.compRemain, s.locked ? (drift ? `已鎖定(鎖後有異動,差${drift})` : '已鎖定') : '未鎖定', s.locked ? s.liveNet : null]; };
-  const fmtSum = row => { row.getCell(4).numFmt = HRS; row.getCell(6).numFmt = HRS; [5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20].forEach(i => row.getCell(i).numFmt = MONEY); row.getCell(16).font = { ...font, bold: true }; };
-  const widths = [10, 12.5, 8, 9, 9, 13, 10, 9, 9, 9, 13, 9, 9, 9, 9, 11, 11, 12, 44, 13];
+  const sumVals = (w, s) => { const drift = s.locked ? Math.round(s.liveNet - s.net) : 0; return [ym, w.name, s.attendDays, s.totH, s.base, s.otH, s.otPay, s.attendBonus, s.holidayBonus, s.mealPay, s.absentDeduct, numOr(s.disasterDeduct), s.lateDeduct, s.leaveDeduct, s.laborIns, s.healthIns, s.net, s.annualRemain, s.compRemain, s.locked ? (drift ? `已鎖定(鎖後有異動,差${drift})` : '已鎖定') : '未鎖定', s.locked ? s.liveNet : null]; };
+  const fmtSum = row => { row.getCell(4).numFmt = HRS; row.getCell(6).numFmt = HRS; [5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 21].forEach(i => row.getCell(i).numFmt = MONEY); row.getCell(17).font = { ...font, bold: true }; };
+  const widths = [10, 12.5, 8, 9, 9, 13, 10, 9, 9, 9, 13, 9, 9, 9, 9, 11, 11, 12, 44, 24, 13];   // 後兩欄只有薪資彙總用到：薪資狀態、重算實發
   const setup = ws => { ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 } }; };
   const people = (WORKERS || []).filter(w => w.active !== '0' && w.emp_type !== '管理者' && w.emp_type !== '測試號').map(w => ({ w, rows: buildEmpDetailRows(w), s: paySummaryOf(w) })).filter(p => p.rows.length || p.s);
   if (!people.length) return null;
@@ -3147,13 +3151,13 @@ function buildMonthWorkbook(ExcelJS) {
 
   // ② 總表（公司薪資總表＋合計）
   const tot = wb.addWorksheet('總表', { views: [{ state: 'frozen', ySplit: 2 }] });
-  tot.mergeCells('A1:T1'); const t1 = tot.getCell('A1'); t1.value = `譽昇科技有限公司　${ym} 出勤暨薪資總表　（打卡系統 ${ver}）`; t1.font = { ...font, size: 14, bold: true }; t1.alignment = { horizontal: 'center' };
+  tot.mergeCells('A1:U1'); const t1 = tot.getCell('A1'); t1.value = `譽昇科技有限公司　${ym} 出勤暨薪資總表　（打卡系統 ${ver}）`; t1.font = { ...font, size: 14, bold: true }; t1.alignment = { horizontal: 'center' };
   headStyle(tot.addRow(S_HEAD));
-  const sumIdx = [5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], acc = {};
-  people.filter(p => p.s).forEach(p => { const v = sumVals(p.w, p.s); sumIdx.forEach(i => acc[i] = (acc[i] || 0) + (Number(v[i - 1]) || 0)); const row = tot.addRow(v); bodyStyle(row, 20); fmtSum(row); });
-  const tr = tot.addRow(S_HEAD.map((h, i) => i === 0 ? '合　計' : (sumIdx.includes(i + 1) ? acc[i + 1] : null))); bodyStyle(tr, 20); fmtSum(tr);
-  for (let i = 1; i <= 20; i++) { const c = tr.getCell(i); c.font = { ...font, bold: true }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F5F5' } }; }
-  tot.columns.forEach((c, i) => c.width = [9, 9, 9, 8, 10, 11, 9, 9, 9, 9, 12, 11, 9, 9, 9, 11, 12, 15, 22, 14][i] || 9); setup(tot);
+  const sumIdx = [5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17], acc = {};
+  people.filter(p => p.s).forEach(p => { const v = sumVals(p.w, p.s); sumIdx.forEach(i => acc[i] = (acc[i] || 0) + (Number(v[i - 1]) || 0)); const row = tot.addRow(v); bodyStyle(row, 21); fmtSum(row); });
+  const tr = tot.addRow(S_HEAD.map((h, i) => i === 0 ? '合　計' : (sumIdx.includes(i + 1) ? acc[i + 1] : null))); bodyStyle(tr, 21); fmtSum(tr);
+  for (let i = 1; i <= 21; i++) { const c = tr.getCell(i); c.font = { ...font, bold: true }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F5F5' } }; }
+  tot.columns.forEach((c, i) => c.width = [9, 9, 9, 8, 10, 11, 9, 9, 9, 9, 9, 12, 11, 9, 9, 9, 11, 12, 15, 22, 14][i] || 9); setup(tot);
 
   // ③ 每人一頁：逐日明細＋合計＋薪資彙總＋右下紅框簽名
   people.forEach(({ w, rows, s }) => {
@@ -3167,11 +3171,11 @@ function buildMonthWorkbook(ExcelJS) {
     const tAdd = n(17), tDed = n(18);
     if (rows.length) { const tr2 = ws.addRow(['合　計', '', '', '', '', '', '', '', '', '', '', '', '', Math.round(n(14) * 100) / 100, n(15) || null, n(16) || null, tAdd || null, tDed || null, '']); bodyStyle(tr2, 19); fmtDetail(tr2); for (let i = 1; i <= 19; i++) tr2.getCell(i).font = { ...tr2.getCell(i).font, bold: true }; }
     if (s) {
-      const tieAdd = Math.round((s.otPay || 0) + (s.holidayBonus || 0)), tieDed = Math.round((s.leaveDeduct || 0) + (Number(s.disasterDeduct) || 0));
+      const tieAdd = Math.round((s.otPay || 0) + (s.holidayBonus || 0) + (s.mealPay || 0)), tieDed = Math.round((s.leaveDeduct || 0) + (Number(s.disasterDeduct) || 0));
       if (Math.round(tAdd) !== tieAdd || Math.round(tDed) !== tieDed) { const wr = ws.addRow([`⚠️ 逐日合計與彙總不符（應加發 ${Math.round(tAdd)} vs ${tieAdd}、應扣除 ${Math.round(tDed)} vs ${tieDed}），請通知系統管理者，勿逕行簽名。`]); wr.getCell(1).font = { ...font, bold: true, color: { argb: 'FFC00000' } }; }
       ws.addRow([]);
       headStyle(ws.addRow(S_HEAD));
-      const sr = ws.addRow(sumVals(w, s)); bodyStyle(sr, 20); fmtSum(sr);
+      const sr = ws.addRow(sumVals(w, s)); bodyStyle(sr, 21); fmtSum(sr);
     }
     ws.addRow([]); ws.addRow([]);
     const top = ws.rowCount + 1, bot = top + 3;
@@ -3212,7 +3216,7 @@ function printSignSheets() {
   const esc = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const dash = v => (v === '' || v == null || v === 0) ? '-' : (typeof v === 'number' ? v.toLocaleString() : esc(v));
   const D_HEAD = ['日期', '星期', '預定上班', '預定下班', '預定休息', '實際上班', '實際下班', '請假開始', '請假結束', '假別', '加班開始', '加班結束', '實際工時', '遲到分', '早退分', '應加發', '應扣除', '備註'];
-  const S_HEAD = ['年月', '姓名', '出勤天數', '總工時', '本薪', '本月加班時數', '加班費', '全勤獎金', '假日加給', '曠職扣', '天災假不計薪', '遲到早退不計薪', '請假不計薪', '勞保自付', '健保自付', '實發金額', '特休剩餘(天)', '本月補休餘額(時)'];
+  const S_HEAD = ['年月', '姓名', '出勤天數', '總工時', '本薪', '本月加班時數', '加班費', '全勤獎金', '假日加給', '誤餐費', '曠職扣', '天災假不計薪', '遲到早退不計薪', '請假不計薪', '勞保自付', '健保自付', '實發金額', '特休剩餘(天)', '本月補休餘額(時)'];
 
   let sheets = '';
   (WORKERS || []).filter(w => w.active !== '0' && w.emp_type !== '管理者' && w.emp_type !== '測試號').forEach(w => {
@@ -3223,14 +3227,14 @@ function printSignSheets() {
     const tWH = Math.round(num(14) * 100) / 100, tLate = num(15), tEarly = num(16), tAdd = num(17), tDed = num(18);
     const body = rows.map(r => `<tr>${r.slice(2).map((c, i) => `<td${i === 13 || i === 14 ? ' class="red"' : (i === 17 ? ' class="memo"' : '')}>${esc(c === 0 ? '' : c)}</td>`).join('')}</tr>`).join('');
     const totRow = `<tr class="tot"><td colspan="12">合　計</td><td>${tWH}</td><td class="red">${tLate || ''}</td><td class="red">${tEarly || ''}</td><td>${tAdd || ''}</td><td>${tDed || ''}</td><td></td></tr>`;
-    // 自我核對：逐日合計必須等於彙總（加班費＋假日加給／請假扣＋天災扣），不等就印警語而不是默默錯
-    const tieAdd = s ? Math.round((s.otPay || 0) + (s.holidayBonus || 0)) : 0;
+    // 自我核對：逐日合計必須等於彙總（加班費＋假日加給＋誤餐費／請假扣＋天災扣），不等就印警語而不是默默錯
+    const tieAdd = s ? Math.round((s.otPay || 0) + (s.holidayBonus || 0) + (s.mealPay || 0)) : 0;
     const tieDed = s ? Math.round((s.leaveDeduct || 0) + (Number(s.disasterDeduct) || 0)) : 0;
     const tieWarn = s && (Math.round(tAdd) !== tieAdd || Math.round(tDed) !== tieDed)
       ? `<div class="drift">⚠️ 逐日合計與彙總不符（應加發 ${Math.round(tAdd)} vs ${tieAdd}、應扣除 ${Math.round(tDed)} vs ${tieDed}），請通知系統管理者，勿逕行簽名。</div>` : '';
     const sum = s ? `<tr>
         <td>${esc(ym)}</td><td>${esc(w.name)}</td><td>${s.attendDays}</td><td>${s.totH}</td><td>${dash(s.base)}</td>
-        <td>${dash(s.otH)}</td><td>${dash(s.otPay)}</td><td>${dash(s.attendBonus)}</td><td>${dash(s.holidayBonus)}</td>
+        <td>${dash(s.otH)}</td><td>${dash(s.otPay)}</td><td>${dash(s.attendBonus)}</td><td>${dash(s.holidayBonus)}</td><td>${dash(s.mealPay)}</td>
         <td>${dash(s.absentDeduct)}</td><td>${dash(s.disasterDeduct)}</td><td>${dash(s.lateDeduct)}</td><td>${dash(s.leaveDeduct)}</td>
         <td>${dash(s.laborIns)}</td><td>${dash(s.healthIns)}</td><td class="big">${dash(s.net)}</td>
         <td>${dash(s.annualRemain)}</td><td>${dash(s.compRemain)}</td></tr>` : '';
@@ -3291,13 +3295,13 @@ function exportPayrollRegister() {
   // ⚠️ 已鎖薪的月份：「實發金額」一律用鎖定當時的快照（＝真正發出去的錢），
   //    即時重算值另列「重算實發(對照)」，避免拿重算數字去發薪或報稅
   const lockMap = (_RPT && _RPT.lockMap) || {}, isLocked = !!(_RPT && _RPT.isLocked);
-  const rows = [['年月', '姓名', 'Email', '出勤天數', '總工時', '本薪', '本月加班時數', '加班費', '全勤獎金', '假日加給', '曠職扣', '天災假不計薪', '遲到早退不計薪', '請假不計薪', '勞保自付', '健保自付', '實發金額', '特休剩餘(天)', '本月補休餘額(時)', '薪資狀態', '重算實發(對照)']];
+  const rows = [['年月', '姓名', 'Email', '出勤天數', '總工時', '本薪', '本月加班時數', '加班費', '全勤獎金', '假日加給', '誤餐費', '曠職扣', '天災假不計薪', '遲到早退不計薪', '請假不計薪', '勞保自付', '健保自付', '實發金額', '特休剩餘(天)', '本月補休餘額(時)', '薪資狀態', '重算實發(對照)']];
   (WORKERS || []).filter(w => w.active !== '0' && w.emp_type !== '管理者' && w.emp_type !== '測試號').forEach(w => {
     const s = paySummaryOf(w); if (!s) return;                           // 共用彙總：與個人簽名明細同一份數字
     const drift = s.locked ? Math.round(s.liveNet - s.net) : 0;
     const status = s.locked ? (drift ? `已鎖定(鎖後有異動,差${drift})` : '已鎖定') : '未鎖定';
     rows.push([ym, w.name, w.email, s.attendDays, s.totH,
-      s.base, s.otH, s.otPay, s.attendBonus, s.holidayBonus,
+      s.base, s.otH, s.otPay, s.attendBonus, s.holidayBonus, s.mealPay,
       s.absentDeduct, s.disasterDeduct,
       s.lateDeduct, s.leaveDeduct,
       s.laborIns, s.healthIns,
@@ -3408,6 +3412,7 @@ function showReportDetail(email) {
   // 全勤獎金：2026/07 起計入 net（2026/08/10 拍板提前）（與月報卡片同一規則，離線估算見 calcAttendBonusLocal）
   const attendBonus = _apiS ? (_apiS.attendBonus || 0)
     : calcAttendBonusLocal(w, isFull, ym, appr, absent, teTotP, shHours, specialSet, makeupSet);
+  const mealPay = _apiS ? (_apiS.mealPay || 0) : 0;   // 🍱 誤餐費 v11.32
   const net = _apiS ? _apiS.net : Math.round(base + otPay + holidayBonus + attendBonus - absentDeduct - disasterDeduct - lateDeduct - leaveDeduct - laborIns - healthIns);
 
   const section = (title, rows, empty) =>
@@ -3603,7 +3608,7 @@ function showReportDetail(email) {
       const sp = (_RPT && _RPT.isLocked) ? (_RPT.lockMap || {})[String(email || '').toLowerCase()] : null;
       if (!sp) return `<div class="pay-box" style="margin-top:14px">
         <div class="pay-net">應發薪資　$${net.toLocaleString()}</div>
-        <div class="pay-detail">${isFull ? '月薪' : '本薪'} $${base.toLocaleString()}${attendBonus ? `　＋全勤獎金 $${attendBonus.toLocaleString()}` : ''}${otPay ? `　＋加班 $${otPay.toLocaleString()}` : ''}${holidayBonus ? `　＋假日加給 $${holidayBonus.toLocaleString()}` : ''}${absentDeduct ? `　－曠職 $${absentDeduct.toLocaleString()}` : ''}${disasterDeduct ? `　－天災假不計薪 $${disasterDeduct.toLocaleString()}` : ''}${lateDeduct ? `　－遲到早退不計薪 $${lateDeduct.toLocaleString()}` : ''}${leaveDeduct ? `　－請假不計薪 $${leaveDeduct.toLocaleString()}` : ''}${laborIns ? `　－勞保自付 $${laborIns.toLocaleString()}` : ''}${healthIns ? `　－健保自付 $${healthIns.toLocaleString()}` : ''}</div>
+        <div class="pay-detail">${isFull ? '月薪' : '本薪'} $${base.toLocaleString()}${attendBonus ? `　＋全勤獎金 $${attendBonus.toLocaleString()}` : ''}${otPay ? `　＋加班 $${otPay.toLocaleString()}` : ''}${holidayBonus ? `　＋假日加給 $${holidayBonus.toLocaleString()}` : ''}${mealPay ? `　＋誤餐費 $${mealPay.toLocaleString()}` : ''}${absentDeduct ? `　－曠職 $${absentDeduct.toLocaleString()}` : ''}${disasterDeduct ? `　－天災假不計薪 $${disasterDeduct.toLocaleString()}` : ''}${lateDeduct ? `　－遲到早退不計薪 $${lateDeduct.toLocaleString()}` : ''}${leaveDeduct ? `　－請假不計薪 $${leaveDeduct.toLocaleString()}` : ''}${laborIns ? `　－勞保自付 $${laborIns.toLocaleString()}` : ''}${healthIns ? `　－健保自付 $${healthIns.toLocaleString()}` : ''}</div>
       </div>`;
       const ex = snapExtra(sp), drift = Math.round(net - sp.net);
       return `<div class="pay-box" style="margin-top:14px">
